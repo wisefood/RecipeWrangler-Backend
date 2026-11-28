@@ -155,27 +155,43 @@ _LOWER_FAT_RECORDS = (
     ('cream cheese', r'\bcream cheese\b', 'catalogue:["Norwegian Food Composition Database 2026","EFSA EU FCDB 2026","58"]', 'Cream cheese, light, Philadelphia'),
     ('sour cream', r'\bsour cream\b', 'fineli:615', 'SOUR CREAM, 10-12% FAT'),
     ('mozzarella', r'\bmozzarella\b', 'matvaretabellen:14', 'Cheese, semi-hard, low-fat, Mozzarella, Norwegian'),
+    ('mayonnaise', r'\bmayonnaise\b|\bmayo\b', 'efsa_serbia:0001632', 'Mayonnaise, light, 30% fat'),
 )
 for _name, _pattern, _identifier, _label in _LOWER_FAT_RECORDS:
     REVIEWED_SELECTIONS['lower-fat ' + _name] = {'alias': 'lower-fat ' + _name, 'eu_food_id': _identifier, 'food_name': _label,
-        'confirmed': True, 'approximate': 'Reviewed lower-fat European record for the stated reduced, low, light or half fat cheese.',
+        'confirmed': True, 'approximate': 'Reviewed lower-fat European record for a line that states reduced, low, light or half fat.',
         'note': 'reviewed 2026-11-29'}
 
 
+_FAT_QUALIFIER_RE = r'\b(?:low|reduced|half)[- ]fat\b|\bfat[- ]reduced\b|\b(?:light|lite)\b|\bpart[- ]skim\b|\bless fat\b'
+
+
 def lower_fat_name(name: str, original: str) -> str | None:
-    """Key of the reviewed lower-fat record for a cheddar, cream cheese, mozzarella or sour cream line that states less fat, else None."""
+    """Key of the reviewed lower-fat record for a line that states less fat, else None."""
     text = f'{name} {original}'
-    # Alternatives and mixtures name other foods: the stated fat level may belong to the other one.
-    if re.search(r'\b(?:or|and|with)\b', name, re.I):
-        return None
-    if re.search(r'\bfat[- ]free\b|\bnon-?fat\b', text, re.I) or not re.search(
-            r'\b(?:low|reduced|half)[- ]fat\b|\b(?:light|lite)\b|\bpart[- ]skim\b|\bless fat\b', text, re.I):
+    if re.search(r'\bfat[- ]free\b|\bnon-?fat\b', text, re.I) or not re.search(_FAT_QUALIFIER_RE, text, re.I):
         return None
     if re.search(r'\bhalf[- ]fat\b', text, re.I) and re.search(r'\b(?:cheddar|tasty cheese)\b', name, re.I):
         return 'lower-fat cheddar half fat'
+    # Mixtures name other foods: the stated fat level may not describe the dish.
+    if re.search(r'\b(?:and|with)\b', name, re.I):
+        return None
+    alt = re.search(r'\bor\b', name, re.I)
     for key, pattern, _, _ in _LOWER_FAT_RECORDS:
-        if key != 'cheddar half fat' and re.search(pattern, name, re.I):
-            return 'lower-fat ' + key
+        if key == 'cheddar half fat':
+            continue
+        m = re.search(pattern, name, re.I)
+        if not m:
+            continue
+        if alt:
+            # An alternative names another food too ("mayonnaise or yogurt"): the qualifier
+            # must bind to this food, which must be the first alternative, and stand right
+            # before the food's word in the line ("light mayonnaise or plain yogurt").
+            if m.start() > alt.start():
+                continue
+            if not re.search(r'(?:' + _FAT_QUALIFIER_RE + r')\s+(?:[\w-]+\s+){0,2}' + re.escape(m.group(0)), text, re.I):
+                continue
+        return 'lower-fat ' + key
     return None
 
 

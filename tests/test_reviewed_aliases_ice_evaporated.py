@@ -51,3 +51,11 @@ def test_lower_fat_cheese_key(name, original, key):
 
 def test_nonfat_milk_is_the_skimmed_record():
     assert REVIEWED_SELECTIONS['nonfat milk']['eu_food_id'] == 'cofid:12-307'
+
+
+def test_hungarian_pumpkin_uses_the_raw_record():
+    from recipe_wrangler.matching.reviewed_aliases import preferred_name
+    assert preferred_name('pumpkin', 'hungarian') == 'hungarian raw pumpkin'
+    assert preferred_name('pumpkin', 'eu') is None
+    assert preferred_name('cooked pumpkin', 'hungarian') is None
+    assert REVIEWED_SELECTIONS['hungarian raw pumpkin']['eu_food_id'] == 'ciqual:20044'

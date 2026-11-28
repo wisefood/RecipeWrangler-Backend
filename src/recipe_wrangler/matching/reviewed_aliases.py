@@ -247,11 +247,19 @@ def low_salt_name(name, original):
     return 'low salt stock'
 
 
+# Reviewed 2026-11-28: the Hungarian table only has cooked pumpkin (HU00107, 78 kcal/100 g);
+# plain pumpkin lines in the hungarian region use the raw record like the other regions.
+REVIEWED_SELECTIONS['hungarian raw pumpkin'] = {'alias': 'hungarian raw pumpkin', 'eu_food_id': 'ciqual:20044', 'food_name': 'Pumpkin, raw',
+    'note': 'reviewed 2026-11-28'}
+
+
 def preferred_name(name, region):
     """Reviewed names that replace a working match where the matched record is a known outlier or ignores the stated fat level."""
     key = ' '.join(name.casefold().split())
     if key in {'ice', 'ice cubes'}:
         return key
+    if region == 'hungarian' and key == 'pumpkin':
+        return 'hungarian raw pumpkin'
     return key if region in {'irish', 'eu'} and key in {'wholemeal flour', 'light cream cheese'} else None
 
 

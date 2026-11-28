@@ -252,11 +252,18 @@ def low_salt_name(name, original):
 REVIEWED_SELECTIONS['hungarian raw pumpkin'] = {'alias': 'hungarian raw pumpkin', 'eu_food_id': 'ciqual:20044', 'food_name': 'Pumpkin, raw',
     'note': 'reviewed 2026-11-28'}
 
+# Reviewed 2026-11-28: in the irish region "pasta sauce" can land on a carbonara-type sauce record
+# (which the stated-state rule then rewrote to dry pasta); all regions use the plain pasta-sauce record.
+REVIEWED_SELECTIONS['pasta sauce'] = {'alias': 'pasta sauce', 'eu_food_id': 'efsa_iceland:1003', 'food_name': 'Sauce, pasta sauce',
+    'note': 'reviewed 2026-11-28'}
+
 
 def preferred_name(name, region):
     """Reviewed names that replace a working match where the matched record is a known outlier or ignores the stated fat level."""
     key = ' '.join(name.casefold().split())
     if key in {'ice', 'ice cubes'}:
+        return key
+    if key == 'pasta sauce':
         return key
     if region == 'hungarian' and key == 'pumpkin':
         return 'hungarian raw pumpkin'
@@ -317,7 +324,10 @@ def _unspecified_food_name(text, matched):
         return 'ground paprika'
     if re.search(r'\bgrated\b', text) and re.search(r'\b(?:low|reduced)[- ]fat\b', text) and 'cheese' in text and re.search(r'cream|soft|spread', matched, re.I):
         return 'grated low-fat cheese'
-    if re.search(r'\b(?:tagliatelle|fettuccine|linguine|spaghetti|pasta)\b', text) and re.search(r'carbonara|prepacked|ready[- ]meal', matched, re.I):
+    # A plain pasta line that landed on a carbonara or ready-meal record is dry pasta; a line that
+    # itself says "sauce" (e.g. "pasta sauce") is a sauce, even if the record is carbonara-type.
+    if re.search(r'\b(?:tagliatelle|fettuccine|linguine|spaghetti|pasta)\b', text) and not re.search(r'\bsauce\b', text) \
+            and re.search(r'carbonara|prepacked|ready[- ]meal', matched, re.I):
         return 'dried pasta'
     if re.search(r'(?:low|reduced)[- ]fat (?:margarine|spread)|margarine.*low[- ]fat', text) and re.search(r'baking fat|^margarine\b', matched, re.I):
         return 'low fat spread'

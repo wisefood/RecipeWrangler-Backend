@@ -23,10 +23,10 @@ from recipe_wrangler.matching.occurrence_facts import recover_occurrence_facts,o
 from recipe_wrangler.matching.nutrition_policy import SourceNutrientPolicy,calculation_decision
 from recipe_wrangler.matching.source_suitability import replacement_reason,choose_supported_occurrence_candidate,recovered_property_support,material_scope_conflicts
 from recipe_wrangler.matching.quantities import recipe_inputs,resolve_quantity,QUANTITY_VERSION,per_person_weight,adjusted_weight,effective_quantity,apply_frying_oil_absorption
-from recipe_wrangler.matching.reviewed_aliases import BLOCKED_RECORDS,REVIEWED_ALIASES,APPROXIMATE_NAMES,RECORD_FILLS,REVIEWED_SELECTIONS,low_salt_name,preferred_name,stated_state_name,reviewed_record_compatible
+from recipe_wrangler.matching.reviewed_aliases import BLOCKED_RECORDS,REVIEWED_ALIASES,APPROXIMATE_NAMES,RECORD_FILLS,REVIEWED_SELECTIONS,lower_fat_name,low_salt_name,preferred_name,stated_state_name,reviewed_record_compatible
 from recipe_wrangler.matching.completeness_repair import eligible_record, choose_complete_record, label_key
 
-VERSION='occurrence_matching_v51_sibling_superscript_quantity_repairs'
+VERSION='occurrence_matching_v55_nonfat_matches_skimmed'
 CURRENT_NATIONAL_TABLE=nm.CURRENT_NATIONAL_TABLE
 ROOT=Path(__file__).resolve().parents[3]
 ASSETS={
@@ -216,6 +216,12 @@ class MatchingEngine:
         stated=source_description_name(name.split(',',1)[0],original,self.source_descriptions)
         return ' '.join(stated.casefold().split())==' '.join(name.casefold().split())
 
+    def _lower_fat_selection(self,key,original,region,facts):
+        provider=Catalogue(self)
+        policy=SourceNutrientPolicy(provider,self.annotator,self.records,self.profiles,self.foodex,native_values)
+        policy.annotations=self.annotations;policy.cache=self.source_cache
+        return self._reviewed_selection(key,original,region,facts,provider,policy)
+
     def _reviewed_selection(self,name,original,region,facts,provider,policy):
         """Fallback for lines normal matching left unresolved; it never replaces a working match."""
         row=REVIEWED_SELECTIONS.get(' '.join(name.casefold().split()))
@@ -290,6 +296,12 @@ class MatchingEngine:
         if not exact and facts.get('facets') and not facts.get('occurrence_recovery',{}).get('conflicts'):
             requested,supported=recovered_property_support(facts,result.get('source_facts'))
             fat=facts['facets'].get('fat_level')
+            if fat in {'fat_free','skimmed'} and 'fat_level' in requested-supported and 'nonfat '+name.casefold() in REVIEWED_SELECTIONS:
+                provider=Catalogue(self)
+                policy=SourceNutrientPolicy(provider,self.annotator,self.records,self.profiles,self.foodex,native_values)
+                policy.annotations=self.annotations;policy.cache=self.source_cache
+                reviewed=self._reviewed_selection('nonfat '+name.casefold(),original,region,facts,provider,policy)
+                if reviewed:return reviewed
             if fat in {'low','reduced'} and 'fat_level' in requested-supported and not re.search(r'\b(?:low|reduced|light|lite|half)\b',name,re.I):
                 retry=self._match(fat+' fat '+name,region,original)
                 source=retry.get('source_facts')
@@ -302,6 +314,10 @@ class MatchingEngine:
                     retry['calculation']['observed_facts']=copy.deepcopy(facts)
                     retry['evaluation_key']=result['evaluation_key']
                     return retry
+        lower_fat=None if exact else lower_fat_name(name,original)
+        if lower_fat and not re.search(r'\b(?:low|reduced|light|lite|half|less fat|skim)|%',decision.get('matched_name') or '',re.I):
+            reviewed=self._lower_fat_selection(lower_fat,original,region,facts)
+            if reviewed:return reviewed
         reviewed=None if exact else low_salt_name(name,original) or preferred_name(name,region) or stated_state_name(name,original,decision.get('matched_name') or '')
         if not reviewed and (result['calculation']['kind']!='unresolved' or decision.get('reason')=='non_food'):
             return result

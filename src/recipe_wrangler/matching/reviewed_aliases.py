@@ -142,6 +142,43 @@ for _name, _identifier, _label in (
 REVIEWED_SELECTIONS['kumara sweet-potato chips'] = {**REVIEWED_SELECTIONS['oven sweet potato fries'], 'alias': 'kumara sweet-potato chips',
     'approximate': 'Frozen kumara (sweet potato) chips estimated with oven-baked sweet potato fries.'}
 APPROXIMATE_NAMES['kumara sweet-potato chips'] = REVIEWED_SELECTIONS['kumara sweet-potato chips']['approximate']
+# Reviewed 2026-11-29: plain ice matched 'Ice lolly' (315 kcal); it is frozen water, as in 'ice water'.
+for _name in ('ice', 'ice cubes'):
+    REVIEWED_SELECTIONS[_name] = {**REVIEWED_SELECTIONS['ice water'], 'alias': _name, 'note': 'reviewed 2026-11-29'}
+# Skim and nonfat milk: only the whole-milk record was matched; CoFID (UK) has the skimmed record.
+REVIEWED_SELECTIONS['nonfat milk'] = {'alias': 'nonfat milk', 'eu_food_id': 'cofid:12-307', 'food_name': 'Milk, skimmed, pasteurised, average',
+    'confirmed': True, 'note': 'reviewed 2026-11-29'}
+# Reviewed 2026-11-29 (owner: use the European tables): the plain record priced lower-fat cheese and sour cream lines at full-fat calories.
+_LOWER_FAT_RECORDS = (
+    ('cheddar', r'\b(?:cheddar|tasty cheese)\b', 'cofid:12-548', "Cheese, Cheddar type, '30% less fat'"),
+    ('cheddar half fat', r'\b(?:cheddar|tasty cheese)\b', 'cofid:12-348', 'Cheese, Cheddar type, half fat'),
+    ('cream cheese', r'\bcream cheese\b', 'catalogue:["Norwegian Food Composition Database 2026","EFSA EU FCDB 2026","58"]', 'Cream cheese, light, Philadelphia'),
+    ('sour cream', r'\bsour cream\b', 'fineli:615', 'SOUR CREAM, 10-12% FAT'),
+    ('mozzarella', r'\bmozzarella\b', 'matvaretabellen:14', 'Cheese, semi-hard, low-fat, Mozzarella, Norwegian'),
+)
+for _name, _pattern, _identifier, _label in _LOWER_FAT_RECORDS:
+    REVIEWED_SELECTIONS['lower-fat ' + _name] = {'alias': 'lower-fat ' + _name, 'eu_food_id': _identifier, 'food_name': _label,
+        'confirmed': True, 'approximate': 'Reviewed lower-fat European record for the stated reduced, low, light or half fat cheese.',
+        'note': 'reviewed 2026-11-29'}
+
+
+def lower_fat_name(name: str, original: str) -> str | None:
+    """Key of the reviewed lower-fat record for a cheddar, cream cheese, mozzarella or sour cream line that states less fat, else None."""
+    text = f'{name} {original}'
+    # Alternatives and mixtures name other foods: the stated fat level may belong to the other one.
+    if re.search(r'\b(?:or|and|with)\b', name, re.I):
+        return None
+    if re.search(r'\bfat[- ]free\b|\bnon-?fat\b', text, re.I) or not re.search(
+            r'\b(?:low|reduced|half)[- ]fat\b|\b(?:light|lite)\b|\bpart[- ]skim\b|\bless fat\b', text, re.I):
+        return None
+    if re.search(r'\bhalf[- ]fat\b', text, re.I) and re.search(r'\b(?:cheddar|tasty cheese)\b', name, re.I):
+        return 'lower-fat cheddar half fat'
+    for key, pattern, _, _ in _LOWER_FAT_RECORDS:
+        if key != 'cheddar half fat' and re.search(pattern, name, re.I):
+            return 'lower-fat ' + key
+    return None
+
+
 REVIEWED_SELECTIONS['pittas or flatbreads'] = {**REVIEWED_SELECTIONS['pittas'], 'alias': 'pittas or flatbreads'}
 REVIEWED_SELECTIONS['low-fat cheese spread triangle'] = {**REVIEWED_SELECTIONS['cheese spread triangle'], 'alias': 'low-fat cheese spread triangle'}
 
@@ -197,6 +234,8 @@ def low_salt_name(name, original):
 def preferred_name(name, region):
     """Reviewed names that replace a working match where the matched record is a known outlier or ignores the stated fat level."""
     key = ' '.join(name.casefold().split())
+    if key in {'ice', 'ice cubes'}:
+        return key
     return key if region in {'irish', 'eu'} and key in {'wholemeal flour', 'light cream cheese'} else None
 
 

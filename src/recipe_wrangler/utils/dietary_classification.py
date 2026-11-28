@@ -85,9 +85,8 @@ def _apply_reviewed(session, group: str, ingredient_ids: list[str] | None = None
     return _scalar(
         session,
         """
-        UNWIND $rows AS row
-        MATCH (i:Ingredient) WHERE toLower(i.name) = row.name
-          AND ($ingredient_ids IS NULL OR elementId(i) IN $ingredient_ids)
+        MATCH (i:Ingredient) WHERE $ingredient_ids IS NULL OR elementId(i) IN $ingredient_ids
+        UNWIND [row IN $rows WHERE row.name = toLower(i.name)] AS row
         MATCH (i)-[rel:SUITABILITY_FOR]->(:ConsumerGroup {name: $group})
         WHERE rel.status = "unknown" AND rel.classification_version = $version
         SET rel.status = row.status,

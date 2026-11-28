@@ -55,6 +55,8 @@ def test_breast_fillet_does_not_create_contradictory_parts(matcher):
 
 @pytest.mark.parametrize('name,field,value', [
     ('low-fat spread', 'fat_level', 'low'), ('reduced fat spread', 'fat_level', 'reduced'),
+    ('fat-reduced spread', 'fat_level', 'reduced'), ('reduced calorie spread', 'fat_level', 'reduced'),
+    ('nonfat spread', 'fat_level', 'fat_free'), ('non-fat spread', 'fat_level', 'fat_free'),
     ('low salt spread', 'sodium_level', 'low'), ('reduced-sodium spread', 'sodium_level', 'reduced'),
 ])
 def test_nutrition_qualifiers_are_not_milk_specific(matcher, name, field, value):
@@ -205,3 +207,18 @@ def test_generic_meat_part_on_an_exact_catalogue_label_does_not_contradict_the_c
     query['facets']['food_part'], candidate['facets']['food_part'] = 'breast', 'meat'
     assert 'property.food_part' in [r['rule_id'] for r in assess_compatibility(query, candidate).rules if r['relation'] == 'reject']
     assert 'property.food_part' not in [r['rule_id'] for r in assess_compatibility(query, candidate, exact_description=True).rules if r['relation'] == 'reject']
+
+
+def test_fat_free_percentage_is_not_a_fat_content(matcher):
+    assert matcher.annotate('97% fat-free spread')['facets']['fat_content_description'] is None
+
+
+@pytest.mark.parametrize('text,value', [('skim milk', 'skimmed'), ('skimmed milk', 'skimmed'),
+                                        ('semi-skim milk', 'semi_skimmed'), ('nonfat milk', 'fat_free')])
+def test_skim_and_nonfat_milk_state_a_fat_level(matcher, text, value):
+    assert matcher.annotate(text)['facets']['fat_level'] == value
+
+
+def test_nonfat_query_may_match_a_skimmed_candidate(matcher):
+    result = assess_compatibility(matcher.annotate('nonfat dry milk'), matcher.annotate('Milk skimmed dried'))
+    assert result.relation != 'reject'

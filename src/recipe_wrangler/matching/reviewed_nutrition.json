@@ -7510,23 +7510,22 @@
   },
   {
    "alias": "non-fat evaporated milk",
-   "approximate": "Non-fat evaporated milk is similar to canned evaporated milk with added vitamin A, differing in fat content.",
-   "eu_food_id": "usda_sr_legacy:01153",
-   "food_name": "Milk, canned, evaporated, with added vitamin A",
-   "note": "reviewed 2026-11-05",
+   "eu_food_id": "usda_sr_legacy:01097",
+   "food_name": "Milk, canned, evaporated, nonfat, with added vitamin A and vitamin D",
+   "note": "reviewed 2026-11-05; corrected to the nonfat record",
    "public": {
-    "usda_sr_legacy:01153": {
-     "food_name": "Milk, canned, evaporated, with added vitamin A",
-     "source": "usda_sr_legacy:01153",
+    "usda_sr_legacy:01097": {
+     "food_name": "Milk, canned, evaporated, nonfat, with added vitamin A and vitamin D",
+     "source": "usda_sr_legacy:01097",
      "values": {
-      "carbs_g": 10.04,
-      "energy_kcal": 134.0,
-      "fat_g": 7.56,
+      "carbs_g": 11.35,
+      "energy_kcal": 78.0,
+      "fat_g": 0.2,
       "fibre_g": 0.0,
-      "protein_g": 6.81,
-      "saturated_fat_g": 4.591,
-      "sodium_mg": 106.0,
-      "sugar_g": null
+      "protein_g": 7.55,
+      "saturated_fat_g": 0.121,
+      "sodium_mg": 115.0,
+      "sugar_g": 11.35
      }
     }
    }

@@ -96,8 +96,10 @@ def recover_occurrence_facts(name: str, original: str, annotate: Callable[[str],
     if re.search(r'\((?!\s*(?:cooked|raw|uncooked)\s*\))[^)]*\b(?:cooked|raw|per person|per serving)\b|\bdissolv(?:ed|ing)\b', original, re.I):
         recovery['deferred_reason'] = 'component_state_or_quantity_basis_unresolved'
         return result
-    identity = compare_identities(result.get('main_ingredient'), source.get('main_ingredient'))
-    if (len(source['foods']) != 1 or not source.get('main_ingredient') or
+    # 'skim milk' and 'nonfat milk' are the food milk with a fat level, which the facets carry.
+    source_head = re.sub(r'^(?:skim(?:med)?|non-?fat|fat[- ]free)\s+', '', source.get('main_ingredient') or '', flags=re.I)
+    identity = compare_identities(result.get('main_ingredient'), source_head)
+    if (len(source['foods']) != 1 or not source_head or
             identity.relation not in {'exact', 'synonym', 'likely_equivalent'}):
         recovery['deferred_reason'] = 'source_identity_not_established'
         return result

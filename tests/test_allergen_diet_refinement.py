@@ -30,16 +30,43 @@ def test_reviewed_named_sources(line, expected):
 
 
 @pytest.mark.parametrize('line,allergen', [
-    ('50g dried apricots', 'sulphites'),
-    ('1/2 cup raisins', 'sulphites'), ('20 g Wine vinegar', 'sulphites'),
-    ('1 teaspoon low-sodium soy sauce', 'wheat'),
-    ('1 teaspoon low-sodium soy sauce', 'gluten'),
+    ('50g dried apricots', 'sulphites'), ('1/2 cup raisins', 'sulphites'),  # wine vinegar stays possible: the wine/vinegar mask keeps it out
+    ('1 tablespoon mirin', 'sulphites'),
+    ('1 teaspoon low-sodium soy sauce', 'wheat'), ('1 teaspoon low-sodium soy sauce', 'gluten'),
+    ('vegetable stock cube', 'celery'), ('vegetable stock cube', 'milk'), ('vegetable stock', 'gluten'),
+    ('hummus', 'sesame'), ('basil pesto', 'milk'), ('basil pesto', 'tree_nut'),
+    ('Caesar dressing', 'fish'), ('1 tablespoon worcestershire sauce', 'fish'),
+    ('1 cup breakfast cereal', 'gluten'), ('2 tablespoons mixed seeds', 'sesame'),
+    ('100g seafood mix', 'crustacean_shellfish'), ('100g seafood mix', 'fish'),
+    ('shellfish', 'molluscs'),
+])
+def test_promoted_umbrella_words_are_contains(line, allergen):
+    # owner 28 Nov: umbrella words are contains (search-excluded), not possible
+    evidence = detect_allergen_evidence_from_names([line])
+    assert any(r['allergen'] == allergen and r['presence'] == 'contains' for r in evidence), (line, allergen)
+    assert allergen in detect_allergens_from_names([line])
+    assessment = recipe_allergen_fields(None, evidence)['allergen_assessment']
+    assert allergen in assessment['detected_allergens']
+
+
+@pytest.mark.parametrize('line,allergen', [
+    ('vegetable stock', 'milk'), ('basil pesto', 'milk'), ('50g dried apricots', 'sulphites'),
+    ('1 tablespoon caesar dressing', 'fish'), ('2 tablespoons aioli', 'egg'),
+])
+def test_umbrella_contains_never_gates_diet(line, allergen):
+    # owner 18 Nov: "may contain" never gates suitability; 28 Nov umbrella contains stays non-gating for diet
+    from recipe_wrangler.utils.es_recipe_evidence import diet_gating_allergens
+    evidence = detect_allergen_evidence_from_names([line])
+    detected = {r['allergen'] for r in evidence if r['presence'] == 'contains'}
+    assert allergen in detected
+    assert allergen not in diet_gating_allergens(detected, evidence)
+
+
+@pytest.mark.parametrize('line,allergen', [
     ('chopped nuts (optional)', 'tree_nut'),
     ('250g ricotta ravioli or tortellini', 'milk'),
     ('milk or almond milk', 'milk'), ('may contain milk', 'milk'),
-    ('vegetable stock cube', 'celery'), ('vegetable stock cube', 'milk'),
-    ('hummus', 'sesame'), ('basil pesto', 'milk'),
-    ('Caesar dressing', 'fish'), ('rye breadcrumbs', 'wheat'),
+('rye breadcrumbs', 'wheat'),
     ('no added sulphites wine', 'sulphites'),
     ('oat pastry', 'wheat'),
 ])
@@ -110,7 +137,7 @@ def test_animal_ingredients_in_a_mixture_still_block():
 
 def test_possible_risk_is_not_support_for_confirmed_reconciliation():
     from recipe_wrangler.repositories.neo4j_recipes import _allergen_keyword_hits
-    assert _allergen_keyword_hits('vegetable stock', 'milk') == []
+    assert _allergen_keyword_hits('dark chocolate', 'milk') == []  # still possible-only
     assert _allergen_keyword_hits('milk', 'milk') == ['milk']
 
 

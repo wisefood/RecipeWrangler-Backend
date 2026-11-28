@@ -79,11 +79,6 @@ def test_policy_items_are_definite(line, allergen):
 @pytest.mark.parametrize("line,allergen", [
     ("2 tablespoons red wine vinegar", "sulphites"),
     ("1/4 cup rice wine", "sulphites"),
-    ("1/2 cup dried apricots", "sulphites"),
-    ("1/4 cup raisins", "sulphites"),
-    ("1 tablespoon mirin", "sulphites"),
-    ("1 tablespoon caesar dressing", "fish"),
-    ("2 tablespoons aioli", "egg"),
 ])
 def test_other_items_stay_possible(line, allergen):
     assert (allergen, "possible") in evidence(line)

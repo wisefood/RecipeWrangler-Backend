@@ -610,6 +610,26 @@ ALLERGEN_POSSIBLE_KEYWORDS: dict[str, list[str]] = {
     "milk": ["dark chocolate", "spread"],
 }
 
+# Reviewed 2026-11-28: the umbrella words promoted to contains above are excluded by
+# allergen search, but per the owner's 18 Nov decision "may contain" never gates diet
+# suitability — so the diet path treats contains hits whose keywords are only in this
+# map as non-gating. (seafood/shellfish are NOT here: they are real animal products
+# and do gate vegan/vegetarian.)
+UMBRELLA_NON_GATING_KEYWORDS: dict[str, frozenset[str]] = {
+    "milk": frozenset({"stock", "broth", "pesto"}),
+    "egg": frozenset({"stock", "broth", "aioli"}),
+    "wheat": frozenset({"stock", "broth", "tortilla", "soy sauce"}),
+    "gluten": frozenset({"cereal", "stock", "broth", "tortilla", "soy sauce", "modified food starch"}),
+    "celery": frozenset({"stock", "broth"}),
+    "tree_nut": frozenset({"pesto", "romesco", "praline"}),
+    "peanut": frozenset({"mole sauce", "mole paste"}),
+    "fish": frozenset({"caesar dressing", "worcestershire"}),
+    "sesame": frozenset({"seeds", "hummus", "houmous"}),
+    "sulphites": frozenset({"mirin", "sherry", "cider", "wine vinegar", "raisins", "raisin",
+                           "sultanas", "sultana", "dried apricot", "dried cranberries",
+                           "dried fruit", "dried prunes", "dried apple"}),
+}
+
 MILK_PLANT_EXCLUSION_REGEXES: list[str] = [
     r".*\b(coconut|soy|soya|almond|oat|rice|cashew|hazelnut|hemp|pea|nut)"
     r"([ -]+(flavoured|flavored))?[ -]+(milk|cream|yogurt|yoghurt)\b.*",

@@ -51,12 +51,12 @@ def test_analysis_presence_is_not_a_recipe_free_from_claim():
     assert 'milk' in result['allergen_assessment']['unresolved_allergens']
 
 
-def test_analysis_response_keeps_possible_evidence_out_of_flat_presence_labels():
+def test_analysis_response_reports_contains_in_flat_presence_labels():
     from recipe_wrangler.repositories.neo4j_recipes import detect_allergen_evidence_from_names
     result = response_function('_analysis_allergen_fields', extra_line_evidence=lambda have, lines: [],
         detect_allergen_evidence_from_names=detect_allergen_evidence_from_names)(['dried apricots'])
-    assert result['allergens'] == []
-    assert result['allergen_assessment']['possible_allergens'] == ['sulphites']
+    assert result['allergens'] == ['sulphites']  # owner 28 Nov: umbrella words are contains
+    assert result['allergen_assessment']['possible_allergens'] == []
 
 
 def test_query_keeps_unknowns_visible_and_excludes_positive_declarations(monkeypatch):

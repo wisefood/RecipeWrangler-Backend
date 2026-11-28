@@ -31,7 +31,7 @@ from recipe_wrangler.utils.food_ontology import (
     allergen_name_terms,
 )
 from recipe_wrangler.utils.diet_tags import compute_diet_tags
-from recipe_wrangler.utils.es_recipe_evidence import allergen_filter_values, recipe_allergen_fields
+from recipe_wrangler.utils.es_recipe_evidence import allergen_filter_values, diet_gating_allergens, recipe_allergen_fields
 from recipe_wrangler.utils.foodon_matching import (
     fetch_label_index,
     ingredient_link_batches,
@@ -737,9 +737,10 @@ def upsert_recipe_to_neo4j(
         # "not_suitable" or "unknown" -- never "suitable" -- matching the
         # restraint the batch classifier itself uses for its own keyword path.
         allergen_set = set(full_allergens)
+        keyword_evidence = detect_allergen_evidence_from_names(ingredient_names)
         for group in SUPPORTED_CONSUMER_GROUPS:
             status, blocking = _classify_recipe_suitability(
-                title, ingredient_names, allergen_set, group
+                title, ingredient_names, allergen_set, group, evidence=keyword_evidence
             )
             session.run(
                 """
@@ -854,7 +855,8 @@ _SUITABILITY_NAME_EXCLUSIONS: dict[str, list[str]] = {
 
 
 def _classify_recipe_suitability(
-    title: str, ingredient_names: list[str], allergens: set[str], group: str
+    title: str, ingredient_names: list[str], allergens: set[str], group: str,
+    evidence: list[dict[str, Any]] | None = None,
 ) -> tuple[str, list[str]]:
     """Keyword-only vegan/vegetarian check for one recipe's title + ingredients.
 
@@ -876,7 +878,8 @@ def _classify_recipe_suitability(
     blocking_names = sorted({name for name in ingredient_names if _blocked(name)})
     title_hits, title_presence = dietary_title_evidence(title or '', group)
     title_blocked = bool(title_hits) and title_presence == 'contains'
-    if blocking_names or title_blocked or (allergens & set(rule["blocking_allergens"])):
+    gating = diet_gating_allergens(set(allergens), evidence) if evidence is not None else set(allergens)
+    if blocking_names or title_blocked or (gating & set(rule["blocking_allergens"])):
         return "not_suitable", blocking_names
     return "unknown", []
 

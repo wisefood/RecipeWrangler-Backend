@@ -283,17 +283,21 @@ class SimulateResponse(BaseModel):
 
 class AdaptationResponse(BaseModel):
     """One answer shape for every mode (a recipe_adaptations row). `adapted`, `original`, `swap` and `benefit` are filled when status is `adapted`;
-    otherwise `reason_code` and `reason` say why. `offending` and `applied_restrictions` appear when the user sent allergens or a diet."""
+    otherwise `reason_code` and `reason` say why. `status` is `pending` while the live engine runs in the background for a recipe with no
+    stored row — poll again. `offending` and `applied_restrictions` appear when the user sent allergens or a diet. When the requested region
+    has no stored row, the answer is the recipe's home-region row: `region` is that home region and `region_fallback`/`requested_region` say so."""
 
     model_config = ConfigDict(extra="allow")
     recipe_id: str
     mode: Literal["nutrition", "sustainability", "cost", "time"]
     region: Region
     version: str
-    status: Literal["adapted", "no_suggestion", "not_scored", "not_suitable_for_user"]
+    status: Literal["adapted", "no_suggestion", "not_scored", "not_suitable_for_user", "pending"]
     is_adapted: bool
     reason_code: str | None = None
     reason: str | None = None
+    requested_region: Optional[Region] = Field(None, description="The region the caller asked for, when it differs from `region`.")
+    region_fallback: bool = Field(False, description="True when `region` had no stored row and the answer is the recipe's home-region row.")
     original: dict | None = None
     adapted: dict | None = None
     swap: dict | list | None = None

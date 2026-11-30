@@ -197,6 +197,7 @@ def _annotation_fields() -> dict[str, Any]:
                 "foodon_ids": {"type": "keyword"},
                 "supporting_ingredients": {"type": "keyword"},
                 "classification_version": {"type": "keyword"},
+                "model": {"type": "keyword"},
             },
         },
     }

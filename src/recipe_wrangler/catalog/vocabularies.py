@@ -646,9 +646,15 @@ def evidence_entry(
     sources: Iterable[str] = (),
     foodon_ids: Iterable[str] = (),
     supporting_ingredients: Iterable[str] = (),
+    model: str | None = None,
 ) -> dict[str, Any]:
-    """One ``annotation_evidence`` record."""
-    return {
+    """One ``annotation_evidence`` record.
+
+    ``model`` records which model produced the value when ``method="model"``;
+    values assigned before 30 Nov carry ``model=None`` and are backfilled as
+    unrecorded rather than guessed.
+    """
+    entry: dict[str, Any] = {
         "facet": facet,
         "value": value,
         "status": "assigned",
@@ -660,3 +666,6 @@ def evidence_entry(
         "supporting_ingredients": list(supporting_ingredients),
         "classification_version": CLASSIFICATION_VERSION,
     }
+    if model is not None:
+        entry["model"] = model
+    return entry

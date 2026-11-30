@@ -325,3 +325,24 @@ class TestFoodGroupNameRules:
             assert A.derive_food_groups({"ingredient_names": [name]})[0] == ["seafood"], name
         for name in ["oyster sauce", "prawn crackers", "crab apples"]:
             assert "seafood" not in A.derive_food_groups({"ingredient_names": [name]})[0], name
+
+
+class TestEvidenceModelProvenance:
+    def test_model_is_recorded_on_model_evidence(self):
+        entry = V.evidence_entry("cuisines", "italian", method="model", model="groq/test-model")
+        assert entry["model"] == "groq/test-model"
+        assert entry["method"] == "model"
+        assert entry["evidence_status"] == "inferred"
+
+    def test_model_key_omitted_when_not_model_assigned(self):
+        entry = V.evidence_entry("food_groups", "dairy", method="foodon_derived")
+        assert "model" not in entry
+
+    def test_evidence_for_threads_model_to_every_value(self):
+        entries = A.evidence_for(
+            {"moods": ["quick", "light"], "cuisines": ["italian"]},
+            method="model",
+            model="groq/test-model",
+        )
+        assert len(entries) == 3
+        assert all(e["model"] == "groq/test-model" for e in entries)

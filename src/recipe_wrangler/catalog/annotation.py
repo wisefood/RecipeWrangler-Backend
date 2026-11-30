@@ -322,16 +322,17 @@ def evidence_for(
     *,
     method: str,
     confidence: float | None = None,
+    model: str | None = None,
 ) -> list[dict[str, Any]]:
     """Provenance records for a set of accepted facet values.
 
     ``method`` distinguishes how a value was arrived at — ``"model"`` for an
     unreviewed suggestion, ``"user_confirmed"`` where a person accepted or
     chose it. The second is stronger evidence and later passes must not
-    overwrite it.
+    overwrite it. ``model`` names the model behind ``method="model"`` values.
     """
     return [
-        V.evidence_entry(facet, value, method=method, confidence=confidence)
+        V.evidence_entry(facet, value, method=method, confidence=confidence, model=model)
         for facet, vals in values.items()
         for value in vals
     ]

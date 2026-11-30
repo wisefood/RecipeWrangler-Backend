@@ -171,6 +171,9 @@ class MatchingEngine:
             if annotation.get('text_annotation'):
                 self.annotations[candidate['document']]=annotation['text_annotation']
                 self.source_cache[collection,row['candidate_id']]=annotation
+        # A dedup release drops twinned legacy rows; the manifest maps each dropped
+        # id to its kept twin so reviewed pins and stored references still resolve.
+        store.apply_legacy_twins(self.ids, self.manifest)
 
     @lru_cache(maxsize=16000)
     def search(self,collection,query,legacy=False):

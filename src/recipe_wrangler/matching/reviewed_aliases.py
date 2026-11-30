@@ -155,6 +155,7 @@ REVIEWED_SELECTIONS['nonfat yogurt'] = {'alias': 'nonfat yogurt', 'eu_food_id': 
 # Reviewed 2026-11-30: a line that states semi-dried/sun-dried tomatoes priced raw tomato
 # (17.5 kcal/100 g instead of 296) when the parsed name was just "tomatoes".
 REVIEWED_SELECTIONS['dried tomatoes'] = {'alias': 'dried tomatoes', 'eu_food_id': 'efsa_portugal:230001', 'food_name': 'Dried tomato',
+    'canned': 'efsa_portugal:230001',  # a "jar ... in oil, drained" line reads as canned; same dried record
     'confirmed': True, 'note': 'reviewed 2026-11-30'}
 # Reviewed 2026-11-29 (owner: use the European tables): the plain record priced lower-fat cheese and sour cream lines at full-fat calories.
 _LOWER_FAT_RECORDS = (
@@ -422,7 +423,7 @@ def stated_state_name(name, original, matched=''):
     # A line that says semi-dried/sun-dried tomatoes is the dried product, not raw tomato
     # (26 Nov outlier: "oil-free semi-dried or sun-dried tomatoes" parsed as "tomatoes"
     # priced raw, 17.5 vs 296 kcal/100 g).
-    if re.search(r'\bsemi[- ]dried\b|\bsun[- ]dried\b', text) and re.search(r'\btomatoes?\b', food) and not re.search(r'dried', matched, re.I):
+    if re.search(r'\bsemi[- ]?dried\b|\bsun[- ]?dried\b', text) and re.search(r'\btomato(?:es)?\b', food) and not re.search(r'dried', matched, re.I):
         return 'dried tomatoes'
     return None
 

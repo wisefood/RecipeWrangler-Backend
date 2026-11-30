@@ -20,6 +20,8 @@ from recipe_wrangler.matching.reviewed_aliases import REVIEWED_SELECTIONS, state
     ("lamb racks", "2 x 6-cutlet French-trimmed lean lamb racks", "Lamb, rack of, raw, lean and fat", "trimmed lamb cutlets with bone"),
     ("chicken", "1.3kg chicken (see tip)", "Chicken, meat, raw", "whole chicken with bone"),
     ("tomatoes", "½ cup oil-free semi-dried or sun-dried tomatoes", "Tomato, round, raw", "dried tomatoes"),
+    ("sundried tomatoes", "25g sundried tomatoes, chopped", "Tomatoes, standard, raw", "dried tomatoes"),
+    ("sundried tomato", "1 sundried tomato, finely chopped", "Tomato, green, raw", "dried tomatoes"),
 ])
 def test_wrong_class_match_gets_the_reviewed_record(name, original, matched, expected):
     assert stated_state_name(name, original, matched) == expected
@@ -51,3 +53,9 @@ def test_suggestion_bracket_is_not_part_of_the_food():
     assert without_suggestion('1 ⅓ cups all-purpose flour ( try half whole-wheat flour)') == '1 ⅓ cups all-purpose flour'
     assert without_suggestion('2 tablespoons soy sauce (try a reduced salt soy sauce)') == '2 tablespoons soy sauce'
     assert without_suggestion('1 cup rice (basmati, cooked)') == '1 cup rice (basmati, cooked)'
+
+
+def test_jarred_sundried_tomatoes_keep_the_dried_record_in_the_canned_path():
+    row = REVIEWED_SELECTIONS['dried tomatoes']
+    assert row['canned'] == row['eu_food_id']
+    assert stated_state_name('sundried tomatoes', '280g jar sundried tomatoes in oil, drained', 'Tomatoes, standard, raw') == 'dried tomatoes'

@@ -19,6 +19,7 @@ from recipe_wrangler.matching.reviewed_aliases import REVIEWED_SELECTIONS, state
     ("beef blade roast", "1.4kg beef blade roast, trimmed of fat, cut into 3cm chunks", "Beef, chuck, blade roast, separable lean and fat, raw", "lean beef"),
     ("lamb racks", "2 x 6-cutlet French-trimmed lean lamb racks", "Lamb, rack of, raw, lean and fat", "trimmed lamb cutlets with bone"),
     ("chicken", "1.3kg chicken (see tip)", "Chicken, meat, raw", "whole chicken with bone"),
+    ("tomatoes", "½ cup oil-free semi-dried or sun-dried tomatoes", "Tomato, round, raw", "dried tomatoes"),
 ])
 def test_wrong_class_match_gets_the_reviewed_record(name, original, matched, expected):
     assert stated_state_name(name, original, matched) == expected
@@ -38,6 +39,8 @@ def test_wrong_class_match_gets_the_reviewed_record(name, original, matched, exp
     ("ground pork", "1 pound ground pork", "Pork, belly, raw"),
     ("smoked pork", "350 g smoked pork (for example, pork ribs)", "Pork belly, cured, smoked, raw"),
     ("Pork", "100 g Pork, shoulder joint (collar), raw, lean and fat", "Pork, shoulder joint (collar), raw, lean and fat"),  # source states lean and fat
+    ("semi-dried tomatoes", "75g semi-dried tomatoes, drained, sliced", "Dried tomato"),  # already the dried record
+    ("tomatoes", "2 fresh tomatoes, chopped", "Tomato, round, raw"),  # no dried qualifier in the line
 ])
 def test_right_matches_are_left_alone(name, original, matched):
     assert stated_state_name(name, original, matched) is None

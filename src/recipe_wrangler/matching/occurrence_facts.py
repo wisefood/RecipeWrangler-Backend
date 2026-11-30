@@ -67,6 +67,33 @@ AMBIGUOUS = re.compile(r'\bor\b|\balternatively\b|\bwith\b(?!\s+(?:skin|bones?)\
                        r'\band\b(?!\s+(?:rinsed|drained|chopped|diced|sliced|skin|bones?|fat)\b)', re.I)
 
 
+def stated_fat_level(name: str, original: str) -> str | None:
+    """Fat level stated on the first branch of an "X or Y" line, read from the text.
+
+    The AMBIGUOUS guard defers facet recovery for alternative lines, so the observed
+    facts can lack fat_level even when the qualifier textually binds to the named
+    food's first branch ("nonfat or 1% milk"). The level is returned only when the
+    qualifier appears in the name or the first branch — never borrowed from a later
+    option ("mayonnaise or light yogurt" with name "mayonnaise" gives None).
+    """
+    from recipe_wrangler.matching.normalization import LIGHT_MEANS_FAT
+    first = re.split(r'\bor\b', original or '', maxsplit=1, flags=re.I)[0]
+    text = f'{name} {first}'
+    if re.search(r'\bfat[- ]free\b|\bnon-?fat\b', text, re.I):
+        return 'fat_free'
+    if re.search(r'\bskim(?:med)?\b', text, re.I):
+        return 'skimmed'
+    if re.search(r'\b(?:reduced|half)[- ]fat\b|\bfat[- ]reduced\b|\bless fat\b', text, re.I):
+        return 'reduced'
+    if re.search(r'\blow[- ]fat\b', text, re.I):
+        return 'low'
+    if re.search(r'\b\d+(?:\.\d+)?\s*%(?!\s*fat)', text):
+        return 'low'
+    if re.search(r'\b(?:light|lite)\b', text, re.I) and LIGHT_MEANS_FAT.search(text):
+        return 'reduced'
+    return None
+
+
 def recover_occurrence_facts(name: str, original: str, annotate: Callable[[str], dict]) -> dict:
     """Add only supported same-food properties; retain conflicts and source spans."""
     result = copy.deepcopy(annotate(name))

@@ -39,7 +39,7 @@ from recipe_wrangler.matching.reviewed_aliases import lower_fat_name
     ('mayonnaise', '¼ cup mayonnaise (regular or light)', 'lower-fat mayonnaise'),
     ('mayonnaise or yogurt', '2 tablespoons light mayonnaise or plain yogurt', 'lower-fat mayonnaise'),
     ('mayonnaise or yogurt', '⅓ cup mayonnaise or low-fat plain yogurt', None),
-    ('yogurt or mayonnaise', '¼ cup low-fat plain yogurt or mayonnaise', None),
+    ('yogurt or mayonnaise', '¼ cup low-fat plain yogurt or mayonnaise', 'lower-fat yogurt'),
     ('mayonnaise', '1 1/2 tablespoons mayonnaise (nonfat)', None),
     ('mayonnaise', '2 tablespoons mayonnaise', None),
 ])
@@ -51,6 +51,23 @@ def test_lower_fat_cheese_key(name, original, key):
 
 def test_nonfat_milk_is_the_skimmed_record():
     assert REVIEWED_SELECTIONS['nonfat milk']['eu_food_id'] == 'cofid:12-307'
+
+
+@pytest.mark.parametrize('name,original,key', [
+    ('evaporated milk', '1 cup light evaporated milk, chilled', 'lower-fat evaporated milk'),
+    ('evaporated milk', '1 cup light and creamy evaporated milk', 'lower-fat evaporated milk'),
+    ('evaporated milk', "375ml can 'light and creamy' evaporated milk", 'lower-fat evaporated milk'),
+    ('evaporated milk', '400g can light evaporated milk', 'lower-fat evaporated milk'),
+    ('evaporated milk', '1 cup reduced-fat evaporated milk', 'lower-fat evaporated milk'),
+    ('evaporated milk', '1 cup evaporated milk', None),
+    ('evaporated milk', '1/2 cup non-fat evaporated milk', None),
+    ('evaporated milk', '1 can (12 ounces) nonfat evaporated milk (see Notes )', None),
+])
+def test_lower_fat_evaporated_milk_key(name, original, key):
+    assert lower_fat_name(name, original) == key
+    if key:
+        assert REVIEWED_SELECTIONS[key]['eu_food_id'] == 'efsa_portugal:35'
+        assert REVIEWED_SELECTIONS[key]['food_name'] == 'Milk, evaporated'
 
 
 def test_hungarian_pumpkin_uses_the_raw_record():

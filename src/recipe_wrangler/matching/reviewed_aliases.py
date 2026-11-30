@@ -148,14 +148,29 @@ for _name in ('ice', 'ice cubes'):
 # Skim and nonfat milk: only the whole-milk record was matched; CoFID (UK) has the skimmed record.
 REVIEWED_SELECTIONS['nonfat milk'] = {'alias': 'nonfat milk', 'eu_food_id': 'cofid:12-307', 'food_name': 'Milk, skimmed, pasteurised, average',
     'confirmed': True, 'note': 'reviewed 2026-11-29'}
+# Reviewed 2026-11-30: nonfat/fat-free yogurt lines (incl. "nonfat or low-fat plain yogurt",
+# whose "or" defers fat recovery) priced generic yogurt (65 kcal/100 g).
+REVIEWED_SELECTIONS['nonfat yogurt'] = {'alias': 'nonfat yogurt', 'eu_food_id': 'cofid:12-533', 'food_name': 'Yogurt, virtually fat free/diet, plain',
+    'confirmed': True, 'note': 'reviewed 2026-11-30'}
+# Reviewed 2026-11-30: a line that states semi-dried/sun-dried tomatoes priced raw tomato
+# (17.5 kcal/100 g instead of 296) when the parsed name was just "tomatoes".
+REVIEWED_SELECTIONS['dried tomatoes'] = {'alias': 'dried tomatoes', 'eu_food_id': 'efsa_portugal:230001', 'food_name': 'Dried tomato',
+    'confirmed': True, 'note': 'reviewed 2026-11-30'}
 # Reviewed 2026-11-29 (owner: use the European tables): the plain record priced lower-fat cheese and sour cream lines at full-fat calories.
 _LOWER_FAT_RECORDS = (
     ('cheddar', r'\b(?:cheddar|tasty cheese)\b', 'cofid:12-548', "Cheese, Cheddar type, '30% less fat'"),
     ('cheddar half fat', r'\b(?:cheddar|tasty cheese)\b', 'cofid:12-348', 'Cheese, Cheddar type, half fat'),
     ('cream cheese', r'\bcream cheese\b', 'catalogue:["Norwegian Food Composition Database 2026","EFSA EU FCDB 2026","58"]', 'Cream cheese, light, Philadelphia'),
     ('sour cream', r'\bsour cream\b', 'fineli:615', 'SOUR CREAM, 10-12% FAT'),
+    # Reviewed 2026-11-30: "low-fat plain or vanilla yogurt" defers fat recovery on the
+    # "or" and priced generic/whole yogurt (65/98 kcal/100 g); CoFID has the low-fat record.
+    ('yogurt', r'\byogh?urt\b', 'cofid:12-379', 'Yogurt, low fat, plain'),
     ('mozzarella', r'\bmozzarella\b', 'matvaretabellen:14', 'Cheese, semi-hard, low-fat, Mozzarella, Norwegian'),
     ('mayonnaise', r'\bmayonnaise\b|\bmayo\b', 'efsa_serbia:0001632', 'Mayonnaise, light, 30% fat'),
+    # Reviewed 2026-11-30: "light and creamy" evaporated milk lost its fat qualifier to the
+    # ambiguity guard ("and"), so it priced whole (166 kcal/100 g); plain "light evaporated
+    # milk" already selects this record, so the reviewed entry only moves the "and creamy" lines.
+    ('evaporated milk', r'\bevaporated milk\b', 'efsa_portugal:35', 'Milk, evaporated'),
 )
 for _name, _pattern, _identifier, _label in _LOWER_FAT_RECORDS:
     REVIEWED_SELECTIONS['lower-fat ' + _name] = {'alias': 'lower-fat ' + _name, 'eu_food_id': _identifier, 'food_name': _label,
@@ -404,6 +419,11 @@ def stated_state_name(name, original, matched=''):
         if re.search(r'\d\s*%', original):
             return None
         return next((key for pattern, key in _LEAN_FOODS if re.search(pattern, food)), None)
+    # A line that says semi-dried/sun-dried tomatoes is the dried product, not raw tomato
+    # (26 Nov outlier: "oil-free semi-dried or sun-dried tomatoes" parsed as "tomatoes"
+    # priced raw, 17.5 vs 296 kcal/100 g).
+    if re.search(r'\bsemi[- ]dried\b|\bsun[- ]dried\b', text) and re.search(r'\btomatoes?\b', food) and not re.search(r'dried', matched, re.I):
+        return 'dried tomatoes'
     return None
 
 

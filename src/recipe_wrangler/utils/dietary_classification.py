@@ -15,6 +15,7 @@ from recipe_wrangler.utils.consumer_suitability import (
 )
 from recipe_wrangler.utils.foodon_matching import ingredient_link_batches
 from recipe_wrangler.utils.es_recipe_evidence import allergen_filter_values
+from recipe_wrangler.utils.food_ontology import UMBRELLA_NON_GATING_KEYWORDS
 from recipe_wrangler.utils.dietary_ingredient_evidence import canonical_ingredient_name, clean_ingredient_name, ingredient_diet_evidence
 
 # A plant/dairy ancestor of a prepared food does not describe every component.
@@ -38,11 +39,24 @@ def _scalar(session, query: str, **params: Any) -> int:
     return int(record["count"]) if record else 0
 
 
+# Owner rules 18 and 28 Nov: "may contain" evidence and umbrella words (stock, broth, tortilla ...) are
+# allergen evidence for search but never gate a diet. The edges and declarations carry presence, sources
+# and keyword_matches, so the graph classifier applies the same rule as es_recipe_evidence.diet_gating_allergens.
+_UMBRELLA_PAIRS = sorted(f"{a}|{k}" for a, ks in UMBRELLA_NON_GATING_KEYWORDS.items() for k in ks)
+
+
+def _gates(rel: str, node: str) -> str:
+    return (f"(toLower(coalesce({rel}.presence, 'contains')) IN ['contains', 'present', ''] "
+            f"AND NOT (coalesce({rel}.sources, []) = ['keyword'] AND size(coalesce({rel}.keyword_matches, [])) > 0 "
+            f"AND all(k IN {rel}.keyword_matches WHERE toLower({node}.name) + '|' + toLower(k) IN $umbrella_pairs)))")
+
+
 def _group_params(group: str) -> dict[str, Any]:
     rule = GROUP_RULES[group]
     return {
         "group": group,
         "blocking_allergens": allergen_filter_values(rule["blocking_allergens"]),
+        "umbrella_pairs": _UMBRELLA_PAIRS,
         "positive_allergens": rule["positive_allergens"],
         "blocking_keywords": rule["blocking_keywords"],
         "blocking_keyword_regexes": [
@@ -141,11 +155,12 @@ def _classify_negative(session, group: str, ingredient_ids: list[str] | None = N
                   AND origin.{status_property} = "not_suitable")
             THEN coalesce(origin.name, root.foodon_id) END)
           WHERE value IS NOT NULL] AS blocking_origins
-    OPTIONAL MATCH (i)-[:HAS_ALLERGEN]->(allergen:Allergen)
+    OPTIONAL MATCH (i)-[ha:HAS_ALLERGEN]->(allergen:Allergen)
+    WHERE {_gates('ha', 'allergen')}
     OPTIONAL MATCH (i)-[:HAS_DECLARATION]->(d:AllergenDeclaration)-[:CONCERNS]->(declared:Allergen)
     WITH i, item, blocking_origins,
          [value IN collect(DISTINCT toLower(allergen.name))
-              + collect(DISTINCT CASE WHEN toLower(coalesce(d.presence, 'contains')) IN ['contains', 'present', '']
+              + collect(DISTINCT CASE WHEN {_gates('d', 'declared')}
                                      THEN toLower(declared.name) END)
           WHERE value IN $blocking_allergens] AS blocking_allergens,
          item.keyword_hits AS keyword_hits
@@ -293,7 +308,8 @@ def _aggregate_recipe_batch(
         OPTIONAL MATCH (r)-[:HAS_INGREDIENT]->(i:Ingredient)
         OPTIONAL MATCH (i)-[ingredient_rel:SUITABILITY_FOR]->(g)
         WHERE ingredient_rel.classification_version = $version
-        OPTIONAL MATCH (i)-[:HAS_ALLERGEN]->(direct:Allergen)
+        OPTIONAL MATCH (i)-[ha:HAS_ALLERGEN]->(direct:Allergen)
+        WHERE __GATE_HA__
         OPTIONAL MATCH (i)-[:HAS_DECLARATION]->(d:AllergenDeclaration)-[:CONCERNS]->(declared:Allergen)
         OPTIONAL MATCH (r)-[:HAS_ALLERGEN]->(recipe_direct:Allergen)
         OPTIONAL MATCH (r)-[:HAS_DECLARATION]->(recipe_d:AllergenDeclaration)-[:CONCERNS]->(recipe_declared:Allergen)
@@ -302,7 +318,7 @@ def _aggregate_recipe_batch(
                 + collect(DISTINCT toLower(recipe_direct.name))
                 + collect(DISTINCT CASE WHEN toLower(coalesce(recipe_d.presence, 'contains')) IN ['contains', 'present', '']
                                        THEN toLower(recipe_declared.name) END)
-                + collect(DISTINCT CASE WHEN toLower(coalesce(d.presence, 'contains')) IN ['contains', 'present', '']
+                + collect(DISTINCT CASE WHEN __GATE_D__
                                        THEN toLower(declared.name) END)
               WHERE allergen IN $blocking_allergens] AS ingredient_allergen_blockers,
              [allergen IN collect(DISTINCT CASE WHEN toLower(d.presence) IN ['possible', 'may_contain', 'unknown']
@@ -373,7 +389,7 @@ def _aggregate_recipe_batch(
             rel.classification_version = $version,
             rel.updated_at = datetime()
         RETURN count(DISTINCT r) AS count
-        """,
+        """.replace("__GATE_HA__", _gates("ha", "direct")).replace("__GATE_D__", _gates("d", "declared")),
         recipe_ids=recipe_ids,
         blocked_titles=blocked_titles,
         **_group_params(group),

@@ -19,6 +19,8 @@ from recipe_wrangler.utils.foodon_matching import supported_existing_link, ingre
     ('egg noodles or store-bought pasta', 'wheat', 'contains'),
     ('nuts (optional)', 'tree_nut', 'possible'),
     ('sour cream (low fat is optional)', 'milk', 'contains'),
+    ('margarine', 'soy', 'contains'),
+    ('margarine or butter', 'soy', 'possible'),
 ])
 def test_scoped_allergen_evidence(name, allergen, presence):
     hits, actual = _allergen_keyword_evidence(name, allergen)

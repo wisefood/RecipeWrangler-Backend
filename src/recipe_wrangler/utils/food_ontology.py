@@ -484,6 +484,9 @@ ALLERGEN_DETECTION_RULES: dict[str, dict[str, list[str]]] = {
             "soy sauce", "tamari", "shoyu", "soy lecithin", "lecithin (soy)",
             "textured vegetable protein", "tvp", "soy protein", "soy isolate",
             "soy flour", "soy oil", "soy milk", "soymilk", "soy yogurt", "natto",
+            # Margarine is commonly made with soybean oil or soy lecithin; the line rarely says so
+            # (owner rule 28 Nov: over-warning is safe, a missed allergen is not).
+            "margarine",
         ],
     },
     "fish": {

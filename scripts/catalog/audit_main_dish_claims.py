@@ -158,6 +158,12 @@ Judge the recipe as written. Be careful in both directions:
 - Meatballs, fishcakes, fritters, falafel, dumplings, sausage rolls and similar
   patties or parcels served with a dip or sauce ARE main dishes. The dip is a
   component, not the recipe.
+- When unsure whether a dish is a main, KEEP main-dish (owner rule, 29 Nov).
+  Demote only clear accompaniments that are always eaten with something else:
+  bare sauces, rubs, marinades, gravies, condiments, plain cooked grains, plain
+  potato or vegetable sides. A dip, salsa, relish or snack plate that
+  constitutes the meal itself (served with bread, crudités, or as the plate)
+  stays a main dish.
 - Plain cooked grains (rice, quinoa, barley, millet, polenta), mashed or roast
   potatoes, potato cakes, bread, flatbread, rubs, seasonings, marinades, gravies and
   vegetable-only side preparations ("Green Bean Sauté", "Panned Cabbage") are NOT

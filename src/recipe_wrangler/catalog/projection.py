@@ -190,6 +190,9 @@ def _clean_text(value: object) -> str:
     return _clean(value)
 
 
+_DIET_TAG_LOWER = frozenset(name.lower() for name in DIET_TAG_NAMES)
+
+
 def _clean_list(values: object) -> list[str]:
     if not isinstance(values, (list, tuple)):
         return []
@@ -200,6 +203,12 @@ def _clean_list(values: object) -> list[str]:
             seen.add(item)
             out.append(item)
     return out
+
+
+def _clean_tags(values: object) -> list[str]:
+    """`tags` minus the diet names: diet tags live only in `diet_tags` (owner decision
+    28 Nov), so the projection must not re-add them on every re-project."""
+    return [t for t in _clean_list(values) if t not in _DIET_TAG_LOWER]
 
 
 def _float(value: object) -> float | None:
@@ -360,7 +369,7 @@ def build_document(
         "allergen_evidence": normalize_allergen_evidence(row.get("allergen_evidence")),
         "consumer_suitability": consumer,
         "suitable_for": suitable_groups(consumer),
-        "tags": _clean_list(row.get("tags")),
+        "tags": _clean_tags(row.get("tags")),
         "diet_tags": assessed_diet_tags(row.get("diet_tags"), consumer,
                                         allergens=row.get("allergens"), evidence=row.get("allergen_evidence")),
         "nutrition_claims": _clean_list(row.get("nutrition_claims")),
@@ -535,6 +544,16 @@ def project(recipe_id: str, *, refresh: str = "wait_for") -> dict[str, Any]:
             entity.es.index(entity.alias, urn, validated, refresh=refresh)
     except Exception as exc:  # noqa: BLE001
         raise ProjectionError(f"indexing {recipe_id} failed: {exc}") from exc
+
+    # The index `diet_tags` are the truth (owner decision 28 Nov): when this
+    # projection recomputed them, sync the graph's diet-named HAS_TAG edges so
+    # the two stores cannot drift apart on the next read.
+    doc_diet = sorted(_clean_list(validated.get("diet_tags")))
+    row_diet = sorted(_clean_list(row.get("diet_tags")))
+    if doc_diet != row_diet:
+        from recipe_wrangler.repositories.neo4j_recipes import replace_recipe_diet_tags
+
+        replace_recipe_diet_tags(recipe_id, doc_diet)
 
     _stamp_owner_digest(recipe_id, validated.get("content_digest"))
 

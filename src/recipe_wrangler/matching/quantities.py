@@ -9,6 +9,7 @@ from recipe_wrangler.matching.evaluation.annotation_experiment import prepare_ph
 from recipe_wrangler.matching.source_evidence import stated_weight,quantity_source_fragment
 from recipe_wrangler.repositories.matching_store import digest
 from recipe_wrangler.tools.nutrition_completeness import finite, contribution, completeness, METRICS
+from recipe_wrangler.tools.reviewed_item_weights import reviewed_item_grams, reviewed_default_unit
 from recipe_wrangler.utils.seasoning_quantities import seasoning_quantity_assumption
 
 QUANTITY_VERSION='shared_source_quantities_v5_per_serving_scope'
@@ -70,6 +71,37 @@ def adjusted_weight(weight: float, original: str) -> float:
     return weight
 
 
+_PORTION_UNITS = {'portion', 'portions', 'serving', 'servings', 'serve', 'serves'}
+
+
+def portion_default_estimate(name: str, original: str) -> dict | None:
+    """Reviewed portion default for a line that states no amount (owner rule, 29 Nov).
+
+    Only foods with a reviewed per-item/container weight get an estimate; anything
+    else stays excluded. A leading count is honoured ("30 raw cashew nuts" -> 30 x
+    per-item grams); "portion"/"serving" lines fall back to the per-item default.
+    """
+    text = str(original or '').casefold()
+    m = re.match(r'^\s*(\d+(?:\.\d+)?)\s+([a-z]+)', text)
+    qty = float(m.group(1)) if m else 1.0
+    unit = m.group(2) if m else None
+    if unit in _PORTION_UNITS:
+        unit = 'each'
+    candidates = [unit] if unit else []
+    default_unit = reviewed_default_unit(name)
+    if default_unit:
+        candidates.append(default_unit)
+    candidates.append('each')
+    for cand in candidates:
+        found = reviewed_item_grams(name, cand, qty if cand == unit else 1.0, text)
+        if found is not None:
+            grams_per_unit, label = found
+            return {'policy': 'portion_default', 'unit': cand, 'grams_per_unit': grams_per_unit,
+                    'label': label, 'count': qty, 'weight_g': qty * grams_per_unit,
+                    'source': 'reviewed_portion_reference_v1'}
+    return None
+
+
 def resolve_quantity(name: str, weight: float, original: str='', evidence: dict | None=None, *, serves: float | None=None) -> dict:
     if finite(weight) is None:raise ValueError('Ingredient weight must be finite and nonnegative')
     original_weight = weight
@@ -99,6 +131,11 @@ def resolve_quantity(name: str, weight: float, original: str='', evidence: dict 
     if assumption:
         result.update(weight_g=assumption['weight_g'], quantity_status='seasoning_policy_estimate',
                       quantity_assumption=assumption)
+    if weight == 0 and result['quantity_status'] == 'excluded_zero_quantity':
+        default = portion_default_estimate(name, original)
+        if default is not None:
+            result.update(weight_g=default['weight_g'], quantity_status='portion_default_estimate',
+                          quantity_assumption=default)
     if weight != original_weight:
         result['per_serving_mass_evidence'] = {'kind': 'explicit_source_per_serving_mass',
             'source_line': original, 'input_weight_g': original_weight, 'serves': serves,

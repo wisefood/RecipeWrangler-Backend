@@ -147,7 +147,11 @@ def _backfill(release_id,limit=None,activate=False,source_evidence=None,shard=0,
             details=row['nutrition_profiling_details'] or []
             if not details:raise ValueError('No saved ingredient details')
             names=[d.get('name') or d.get('ingredient') for d in details]
-            weights=[d.get('weight_g') for d in details]
+            # Re-profile from the gross input weight (original_weight_g) so a recorded drain/piece
+            # convention is applied exactly once by effective_quantity; weight_g alone is already
+            # effective and would be double-adjusted (owner rule, 29 Nov: profile drained is truth,
+            # the stored gross remains the re-profile input). Falls back to weight_g when absent.
+            weights=[d.get('original_weight_g') if d.get('original_weight_g') is not None else d.get('weight_g') for d in details]
             if any(not name for name in names):raise ValueError('Missing saved ingredient identity')
             originals=[d.get('original_ingredient_text') or '' for d in details]
             originals,frozen=bind_source_lines(names,originals,evidence.get(row['recipe_id']),

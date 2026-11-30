@@ -57,7 +57,7 @@ class TestDocumentShape:
                         diet_tags=['dairy_free', 'nut_free', 'gluten_free_option'],
                         allergens=[], allergen_evidence=[{'allergen':'dairy', 'ingredient':'sauce', 'presence':'contains'}])
         doc = builder(row, profiles=[])
-        assert doc['tags'] == ['dairy_free', 'nut_free', 'original']
+        assert doc['tags'] == ['original']
         assert 'dairy_free' not in doc['diet_tags']
         assert doc['diet_tags'] == ['gluten_free_option', 'nut_free']
         assert recipe.validate(doc)['allergen_uncertainty'] is True
@@ -76,7 +76,7 @@ class TestDocumentShape:
         doc = builder(row, profiles=[])
         assert doc['diet_tags'] == ['vegetarian']
         assert doc['suitable_for'] == ['vegetarian']
-        assert doc['tags'] == ['vegan', 'vegetarian']
+        assert doc['tags'] == []
         assert doc['consumer_suitability'][0]['status'] == 'not_suitable'
 
     @pytest.mark.parametrize('status,expected', [('suitable', ['vegan']), ('unknown', []), ('not_suitable', [])])
@@ -85,9 +85,27 @@ class TestDocumentShape:
             tags=['vegan', 'source_original'], diet_tags=['vegan', 'gluten_free_option'],
             consumer_suitability=[{'group':'vegan', 'status':status, 'classification_version':SUITABILITY_CLASSIFICATION_VERSION}],
         ))
-        assert doc['tags'] == ['vegan', 'source_original']
+        assert doc['tags'] == ['source_original']
         assert doc['diet_tags'] == sorted(expected + ['gluten_free_option'])
         assert doc['suitable_for'] == expected
+
+    @pytest.mark.parametrize('bulk', [False, True])
+    def test_tags_facet_never_carries_diet_names(self, bulk):
+        """Owner decision 28 Nov: diet tags live only in `diet_tags`; a projection or
+        corpus rebuild must not re-add them to `tags` (the 29 Nov re-derive was undone
+        per recipe by exactly this)."""
+        builder = build_document
+        if bulk:
+            from scripts.catalog.build_recipes import build_document as builder
+        doc = builder(owner_row(
+            tags=['vegan', 'vegetarian', 'pescatarian_safe', 'nut_free', 'dairy_free',
+                  'gluten_free', 'gluten_free_option', 'main-dish', 'desserts'],
+            diet_tags=['vegan', 'nut_free'],
+        ), profiles=[])
+        assert doc['tags'] == ['main-dish', 'desserts']
+        # 'vegan' needs suitability evidence to stay assessed; either way it must
+        # not appear in `tags`.
+        assert 'vegan' not in doc['tags'] and 'nut_free' in doc['diet_tags']
 
     def test_produces_a_urn_keyed_document(self):
         doc = build_document(owner_row())

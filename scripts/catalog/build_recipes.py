@@ -315,6 +315,15 @@ def _clean_list(values: object) -> list[str]:
     return out
 
 
+_DIET_TAG_LOWER = frozenset(name.lower() for name in DIET_TAG_NAMES)
+
+
+def _clean_tags(values: object) -> list[str]:
+    """`tags` minus the diet names: diet tags live only in `diet_tags` (owner decision
+    28 Nov), so a corpus rebuild must not re-add them."""
+    return [t for t in _clean_list(values) if t not in _DIET_TAG_LOWER]
+
+
 def _float(value: object) -> float | None:
     try:
         return float(value) if value is not None else None
@@ -497,7 +506,7 @@ def build_document(
         "allergen_evidence": normalize_allergen_evidence(row.get("allergen_evidence")),
         "consumer_suitability": consumer,
         "suitable_for": suitable_groups(consumer),
-        "tags": _clean_list(row.get("tags")),
+        "tags": _clean_tags(row.get("tags")),
         "diet_tags": assessed_diet_tags(row.get("diet_tags"), consumer,
                                         allergens=row.get("allergens"), evidence=row.get("allergen_evidence")),
         "nutrition_claims": _clean_list(row.get("nutrition_claims")),

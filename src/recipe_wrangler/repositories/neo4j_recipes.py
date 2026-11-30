@@ -30,7 +30,7 @@ from recipe_wrangler.utils.food_ontology import (
     FATO_ALLERGEN_DECLARATION_CLASS_IRI,
     allergen_name_terms,
 )
-from recipe_wrangler.utils.diet_tags import compute_diet_tags
+from recipe_wrangler.utils.diet_tags import DIET_TAG_NAMES, compute_diet_tags
 from recipe_wrangler.utils.es_recipe_evidence import allergen_filter_values, diet_gating_allergens, recipe_allergen_fields
 from recipe_wrangler.utils.foodon_matching import (
     fetch_label_index,
@@ -83,6 +83,38 @@ def replace_recipe_nutrition_claims(recipe_id: str, claims: list[str]) -> None:
                 "recipe_id": recipe_id,
                 "claim_names": list(NUTRITION_CLAIM_TAG_NAMES),
                 "claims": accepted,
+            },
+        )
+
+
+def replace_recipe_diet_tags(recipe_id: str, diet_tags: list[str]) -> None:
+    """Replace only the diet-named HAS_TAG edges for one recipe.
+
+    The index `diet_tags` are the source of truth (owner decision 28 Nov), so the
+    graph edges follow them instead of the other way round — otherwise every
+    projection that recomputes `diet_tags` leaves the graph stale again.
+    """
+    names = {name.lower() for name in DIET_TAG_NAMES}
+    accepted = [name for name in dict.fromkeys(diet_tags) if name.lower() in names]
+    with driver.session() as session:
+        session.run(
+            """
+            MATCH (r:Recipe)
+            WHERE r.recipe_id = $recipe_id OR r.id = $recipe_id
+            OPTIONAL MATCH (r)-[rel:HAS_TAG]->(old:Tag)
+            WHERE lower(old.name) IN $diet_lower
+            WITH r, collect(rel) AS obsolete
+            FOREACH (old_rel IN obsolete | DELETE old_rel)
+            FOREACH (tag IN $tags |
+                MERGE (t:Tag {name: tag})
+                SET t.category = 'dietary'
+                MERGE (r)-[:HAS_TAG]->(t)
+            )
+            """,
+            {
+                "recipe_id": recipe_id,
+                "diet_lower": sorted(names),
+                "tags": accepted,
             },
         )
 

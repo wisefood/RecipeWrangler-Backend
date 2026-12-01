@@ -150,3 +150,10 @@ def test_offline_evaluation_retains_strongest_evidence_and_missing_states():
     }
 
 
+
+
+def test_possible_only_evidence_never_gates_diet():
+    from recipe_wrangler.utils.es_recipe_evidence import diet_gating_allergens
+    evidence = [{'allergen': 'milk', 'presence': 'possible', 'ingredient': 'reduced-fat spread', 'keyword_matches': ['spread']}]
+    assert diet_gating_allergens({'milk'}, evidence) == set()
+    assert diet_gating_allergens({'milk'}, None) == {'milk'}

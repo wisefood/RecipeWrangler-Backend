@@ -132,6 +132,39 @@ REVIEWED_SELECTIONS['evaporated fat-free milk'] = {
     'public': {'usda_sr_legacy:01097': {'food_name': 'Milk, canned, evaporated, nonfat', 'source': 'usda_sr_legacy:01097',
         'values': {'energy_kcal': 78.0, 'protein_g': 7.55, 'fat_g': 0.2, 'saturated_fat_g': 0.121, 'carbs_g': 11.35,
                    'sugar_g': 11.35, 'fibre_g': 0.0, 'sodium_mg': 115.0}}}}
+# Reviewed 2026-12-01 (unresolved real ingredients): each record is the same food or the nearest one in the release.
+for _names, _identifier, _label, _reason in (
+    (('lemongrass stalk', 'lemongrass stalks'), 'efsa_czech:1041', 'Spices, lemon grass', None),
+    (('nigella seeds',), 'efsa_czech:924', 'Seeds, black-caraway black cumin', 'Black cumin seed record used for nigella; a line that offers black sesame as an alternative is approximate.'),
+    (('turmeric',), 'efsa_serbia:0003975', 'Turmeric, powder', 'Ground turmeric record; a fresh-root line is approximate.'),
+    (('fenugreek leaves',), 'cofid:13-243', 'Fenugreek leaves, raw', None),
+    (('poppy seeds',), 'nevo:2805', 'Poppy seeds', None),
+    (('panko',), 'nevo:1013', 'Bread crumbs', 'Dry bread crumbs record used for panko; texture differs, composition is close.'),
+    (('eschalot',), 'efsa_czech:622', 'Onion shallot raw', None),
+    (('reduced-fat tasty or cheddar cheese',), 'cofid:12-348', 'Cheese, Cheddar type, half fat', None),
+    (('low-fat feta cheese',), 'catalogue:["Italian Food Composition Database CREA AN updated 2024","EFSA EU FCDB 2026","162000"]', 'Cheese, feta',
+     'Full-fat feta record used; the released set has no reduced-fat feta, so fat and energy are overstated.'),
+    (('char siu sauce',), 'matvaretabellen:10.197', 'Hoisin sauce, home-made', 'Hoisin sauce record used for char siu sauce; both are sweet fermented soy sauces.'),
+    (('harissa spice',), 'ciqual:11112', 'Harissa (hot spicy sauce), prepacked', 'Prepacked harissa sauce record used for a harissa spice line.'),
+    (('sambal', 'sambal paste', 'chilli bean paste', 'black bean chilli paste', 'mild chilli paste', 'medium chilli paste',
+      'thai chilli paste', 'chilli garlic stir-fry paste'), 'cofid:17-719', 'Chilli sauce', 'Chilli sauce record used for a chilli paste; salt and chilli share may differ.'),
+    (('lebanese breads', 'wheatmeal lebanese bread', 'wholemeal lebanese bread rounds'), 'cofid:11-974', 'Bread, pitta, white',
+     'White pitta record used for Lebanese bread; wholemeal versions have more fibre.'),
+    (('baps',), 'cofid:11-985', 'Bread rolls, white, crusty', None),
+    (('corncobs',), 'cofid:13-623', "Sweetcorn, kernels, 'on-the-cob', raw, weighed with core", 'Record is weighed with the core, matching a whole cob.'),
+):
+    for _name in _names:
+        REVIEWED_SELECTIONS.setdefault(_name, {'alias': _name, 'eu_food_id': _identifier, 'food_name': _label, 'note': 'reviewed 2026-12-01',
+                                               **({'approximate': _reason} if _reason else {})})
+        if _reason:
+            APPROXIMATE_NAMES.setdefault(_name, _reason)
+# Fills are keyed by the long catalogue id for some CoFID/CIQUAL records, but lines select the short id; mirror them.
+for _key, _fill in list(RECORD_FILLS.items()):
+    if _key.startswith('catalogue:["CoFID"'):
+        RECORD_FILLS.setdefault('cofid:' + json.loads(_key[len('catalogue:'):])[-1], _fill)
+# Reviewed 2026-12-01: same-food values already in the release.
+RECORD_FILLS.setdefault('ciqual:28812', {}).setdefault('sodium_mg', {'source': 'slv:1008', 'value': 1840.0})
+RECORD_FILLS.setdefault('cofid:17-722', {}).setdefault('saturated_fat_g', {'source': 'ciqual:11051', 'value': 4.39})
 # Reviewed 2026-11-26 (calorie outliers): stated forms the plain match turned into another kind of food.
 for _name, _identifier, _label in (
     ('fresh pasta', 'fineli:31256', 'FRESH PASTA, CONTAINS EGG'),

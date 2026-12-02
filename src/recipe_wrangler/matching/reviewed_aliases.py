@@ -310,7 +310,7 @@ REVIEWED_SELECTIONS['pasta sauce'] = {'alias': 'pasta sauce', 'eu_food_id': 'efs
 def preferred_name(name, region):
     """Reviewed names that replace a working match where the matched record is a known outlier or ignores the stated fat level."""
     key = ' '.join(name.casefold().split())
-    if key in {'ice', 'ice cubes'}:
+    if key in {'ice', 'ice cubes', 'pear halves'}:
         return key
     if key == 'pasta sauce':
         return key

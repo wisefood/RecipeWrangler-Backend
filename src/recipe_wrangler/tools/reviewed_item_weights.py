@@ -44,6 +44,7 @@ _ROWS: tuple = (
     (r"^(?:egg,?\s+whites?,?\s+(?:dried|powdered)|(?:dried|powdered)\s+egg\s+whites?)$",
      {"tablespoon": 7.0}, "USDA Foundation 2026-10, FDC 323793"),
     # ---- fruit / veg counts -------------------------------------------------------------
+    (r"\bcorn\s+(?:sweetcorn\s+)?thins\b", {"slice": 6.0, "each": 6.0}, "convention"),
     (r"\blychees?\b", {"each": 10.0}, "convention"),
     (r"\bclementines?\b", {"each": 74.0}, "USDA"),
     (r"\btamarillos?\b", {"each": 80.0}, "convention"),

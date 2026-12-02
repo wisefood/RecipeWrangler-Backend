@@ -6250,10 +6250,26 @@
   },
   {
    "alias": "low-fat feta cheese",
-   "approximate": "Low-fat feta cheese is approximated by feta with 5% fat, which is a close version.",
-   "eu_food_id": "frida:1771",
-   "food_name": "Feta, 5% fat (salad cheese)",
-   "note": "reviewed 2026-11-05"
+   "eu_food_id": "reviewed:low_fat_feta_cheese",
+   "food_name": "Feta, low fat",
+   "note": "online values 2026-12-02",
+   "approximate": "Low-fat feta is a retail value (about 12% fat) from one brand label; protein, carbohydrate and sugar are estimates.",
+   "public": {
+    "reviewed:low_fat_feta_cheese": {
+     "food_name": "Feta, low fat",
+     "source": "online 2026-12-02: Almarai low fat feta label (12 g fat, 8 g sat, 1200 mg Na); protein, carbs, sugar estimated",
+     "values": {
+      "energy_kcal": 184,
+      "protein_g": 13,
+      "fat_g": 12,
+      "saturated_fat_g": 8,
+      "carbs_g": 1.5,
+      "sugar_g": 1.5,
+      "fibre_g": 0,
+      "sodium_mg": 1200
+     }
+    }
+   }
   },
   {
    "alias": "low-fat gluten-free greek-style yoghurt",
@@ -15805,6 +15821,241 @@
    "non_food": true,
    "note": "Unspecified topping or section header 2026-11-23",
    "confirmed": "2026-11-23"
+  },
+  {
+   "alias": "dried red chilli flakes",
+   "eu_food_id": "reviewed:dried_red_chilli_flakes",
+   "food_name": "Chilli flakes, dried (cayenne/crushed red pepper)",
+   "note": "online values 2026-12-02",
+   "public": {
+    "reviewed:dried_red_chilli_flakes": {
+     "food_name": "Chilli flakes, dried (cayenne/crushed red pepper)",
+     "source": "usda_sr_legacy:2031 via online mirrors 2026-12-02",
+     "values": {
+      "energy_kcal": 318,
+      "protein_g": 12.01,
+      "fat_g": 17.27,
+      "saturated_fat_g": 3.26,
+      "carbs_g": 56.63,
+      "sugar_g": 10.34,
+      "fibre_g": 27.2,
+      "sodium_mg": 30
+     }
+    }
+   }
+  },
+  {
+   "alias": "vanilla bean frozen yoghurt",
+   "eu_food_id": "reviewed:vanilla_bean_frozen_yoghurt",
+   "food_name": "Frozen yogurt, vanilla, soft serve",
+   "note": "online values 2026-12-02",
+   "public": {
+    "reviewed:vanilla_bean_frozen_yoghurt": {
+     "food_name": "Frozen yogurt, vanilla, soft serve",
+     "source": "usda_sr_legacy:19293 via online mirrors 2026-12-02",
+     "values": {
+      "energy_kcal": 159,
+      "protein_g": 4.0,
+      "fat_g": 5.6,
+      "saturated_fat_g": 3.4,
+      "carbs_g": 24.2,
+      "sugar_g": 24.0,
+      "fibre_g": 0,
+      "sodium_mg": 87
+     }
+    }
+   }
+  },
+  {
+   "alias": "corn sweetcorn thins multigrain",
+   "eu_food_id": "reviewed:corn_sweetcorn_thins_multigrain",
+   "food_name": "Corn Thins multigrain",
+   "note": "online values 2026-12-02",
+   "approximate": "Brand values from retail listings; protein and carbohydrate are derived from energy, not stated.",
+   "public": {
+    "reviewed:corn_sweetcorn_thins_multigrain": {
+     "food_name": "Corn Thins multigrain",
+     "source": "online 2026-12-02: Real Foods Corn Thins Multigrain per 100 g (energy 1624 kJ, sat 0.5, sugar 0.7, Na 259, fibre 10, fat 3.4); protein and carbohydrate derived from energy",
+     "values": {
+      "energy_kcal": 388,
+      "protein_g": 9.5,
+      "fat_g": 3.4,
+      "saturated_fat_g": 0.5,
+      "carbs_g": 74.5,
+      "sugar_g": 0.7,
+      "fibre_g": 10,
+      "sodium_mg": 259
+     }
+    }
+   }
+  },
+  {
+   "alias": "gai lan or spinach",
+   "eu_food_id": "reviewed:gai_lan_or_spinach",
+   "food_name": "Spinach, raw",
+   "note": "online values 2026-12-02",
+   "approximate": "Spinach stands in for the gai lan or spinach choice.",
+   "public": {
+    "reviewed:gai_lan_or_spinach": {
+     "food_name": "Spinach, raw",
+     "source": "usda_sr_legacy:11457 via online mirrors 2026-12-02",
+     "values": {
+      "energy_kcal": 23,
+      "protein_g": 2.86,
+      "fat_g": 0.39,
+      "saturated_fat_g": 0.06,
+      "carbs_g": 3.63,
+      "sugar_g": 0.42,
+      "fibre_g": 2.2,
+      "sodium_mg": 79
+     }
+    }
+   }
+  },
+  {
+   "alias": "chive or spring onion",
+   "eu_food_id": "reviewed:chive_or_spring_onion",
+   "food_name": "Spring onions, raw",
+   "note": "online values 2026-12-02",
+   "public": {
+    "reviewed:chive_or_spring_onion": {
+     "food_name": "Spring onions, raw",
+     "source": "usda_sr_legacy:11291 via online mirrors 2026-12-02",
+     "values": {
+      "energy_kcal": 32,
+      "protein_g": 1.83,
+      "fat_g": 0.19,
+      "saturated_fat_g": 0.032,
+      "carbs_g": 7.34,
+      "sugar_g": 2.33,
+      "fibre_g": 2.6,
+      "sodium_mg": 16
+     }
+    }
+   }
+  },
+  {
+   "alias": "pear halves",
+   "eu_food_id": "reviewed:pear_halves",
+   "food_name": "Pear, raw",
+   "note": "online values 2026-12-02",
+   "approximate": "Replaces a prickly pear match; raw pear stands in for fresh or canned pear halves.",
+   "public": {
+    "reviewed:pear_halves": {
+     "food_name": "Pear, raw",
+     "source": "usda_sr_legacy:9252 via online mirrors 2026-12-02",
+     "values": {
+      "energy_kcal": 57,
+      "protein_g": 0.36,
+      "fat_g": 0.14,
+      "saturated_fat_g": 0.02,
+      "carbs_g": 15.23,
+      "sugar_g": 9.75,
+      "fibre_g": 3.1,
+      "sodium_mg": 1
+     }
+    }
+   }
+  },
+  {
+   "alias": "tomato, capsicum and mushroom sauce mix",
+   "eu_food_id": "reviewed:tomato_capsicum_and_mushroom_sauce_mix",
+   "food_name": "Pasta sauce, tomato (marinara), ready to serve",
+   "note": "online values 2026-12-02",
+   "approximate": "The line is a reference to another recipe (\"see tip\") with no ingredient list; a generic tomato pasta sauce stands in.",
+   "public": {
+    "reviewed:tomato_capsicum_and_mushroom_sauce_mix": {
+     "food_name": "Pasta sauce, tomato (marinara), ready to serve",
+     "source": "usda_sr_legacy:11 marinara via online mirrors 2026-12-02; saturated fat, sugar and fibre estimated",
+     "values": {
+      "energy_kcal": 49,
+      "protein_g": 1.41,
+      "fat_g": 1.48,
+      "saturated_fat_g": 0.2,
+      "carbs_g": 7.53,
+      "sugar_g": 5.5,
+      "fibre_g": 1.5,
+      "sodium_mg": 419
+     }
+    }
+   }
+  },
+  {
+   "alias": "beef stir-fry mix",
+   "eu_food_id": "reviewed:beef_stir_fry_mix",
+   "food_name": "Beef, top round, lean, raw",
+   "note": "online values 2026-12-02",
+   "approximate": "The line is a reference to another recipe (\"see tip\") with no stated weight; lean beef strips stand in.",
+   "public": {
+    "reviewed:beef_stir_fry_mix": {
+     "food_name": "Beef, top round, lean, raw",
+     "source": "usda_sr_legacy top round lean raw via online mirrors 2026-12-02; sodium from lean-and-fat round",
+     "values": {
+      "energy_kcal": 135,
+      "protein_g": 22.9,
+      "fat_g": 4.1,
+      "saturated_fat_g": 1.4,
+      "carbs_g": 0,
+      "sugar_g": 0,
+      "fibre_g": 0,
+      "sodium_mg": 62
+     }
+    }
+   }
+  },
+  {
+   "alias": "creamy herb and avocado dressing",
+   "eu_food_id": "reviewed:creamy_herb_and_avocado_dressing",
+   "food_name": "Avocado dressing",
+   "note": "online values 2026-12-02",
+   "approximate": "The line is a reference to another recipe (\"see tip\") with no ingredient list; a generic avocado dressing stands in.",
+   "public": {
+    "reviewed:creamy_herb_and_avocado_dressing": {
+     "food_name": "Avocado dressing",
+     "source": "usda survey avocado dressing via online mirrors 2026-12-02; saturated fat estimated",
+     "values": {
+      "energy_kcal": 427,
+      "protein_g": 1.9,
+      "fat_g": 43.3,
+      "saturated_fat_g": 6.0,
+      "carbs_g": 7.3,
+      "sugar_g": 6.7,
+      "fibre_g": 0,
+      "sodium_mg": 867
+     }
+    }
+   }
+  },
+  {
+   "alias": "crunchy leaf salad",
+   "eu_food_id": "reviewed:crunchy_leaf_salad",
+   "food_name": "Salad leaves, raw",
+   "note": "online values 2026-12-02",
+   "approximate": "The line is a reference to another recipe (\"see tip\") with no stated weight; raw spinach stands in for mixed leaves.",
+   "public": {
+    "reviewed:crunchy_leaf_salad": {
+     "food_name": "Salad leaves, raw",
+     "source": "usda_sr_legacy:11457 via online mirrors 2026-12-02",
+     "values": {
+      "energy_kcal": 23,
+      "protein_g": 2.86,
+      "fat_g": 0.39,
+      "saturated_fat_g": 0.06,
+      "carbs_g": 3.63,
+      "sugar_g": 0.42,
+      "fibre_g": 2.2,
+      "sodium_mg": 79
+     }
+    }
+   }
+  },
+  {
+   "alias": "chicken",
+   "eu_food_id": "cofid:18-330",
+   "food_name": "Chicken, light meat, roasted",
+   "cooked": "cofid:18-330",
+   "note": "online values 2026-12-02",
+   "approximate": "Rescues bare \"chicken\" lines that the matcher vetoed for an unstated record state; the record is cooked lean chicken, the use is cooked lean chicken."
   }
  ],
  "fills": {
@@ -22185,6 +22436,44 @@
    },
    "fibre_g": {
     "source": "rule:fish_no_carbohydrate",
+    "value": 0.0
+   }
+  },
+  "catalogue:[\"Italian Food Composition Database CREA AN updated 2024\",\"EFSA EU FCDB 2026\",\"007510\"]": {
+   "saturated_fat_g": {
+    "source": "usda:173944",
+    "value": 0.112
+   }
+  },
+  "catalogue:[\"Slovak Food Composition Dataset, 2025\",\"EFSA EU FCDB 2026\",\"4340001\"]": {
+   "sugar_g": {
+    "source": "usda:173427",
+    "value": 4.8
+   },
+   "saturated_fat_g": {
+    "source": "usda:173427",
+    "value": 0.12
+   },
+   "sodium_mg": {
+    "source": "usda:173427",
+    "value": 1299.0
+   }
+  },
+  "cofid:11-941": {
+   "sugar_g": {
+    "source": "online",
+    "value": 0.3
+   }
+  },
+  "ciqual:4052": {
+   "sodium_mg": {
+    "source": "online",
+    "value": 240.0
+   }
+  },
+  "catalogue:[\"Serbian Food Composition Database 2025\",\"EFSA EU FCDB 2026\",\"0003745\"]": {
+   "sugar_g": {
+    "source": "online",
     "value": 0.0
    }
   }

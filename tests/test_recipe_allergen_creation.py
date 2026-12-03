@@ -68,11 +68,12 @@ def test_preserved_manual_claim_informs_creation_suitability(monkeypatch):
     assert all(call.args[2] == {'milk'} for call in classify.call_args_list)
 
 
-def test_creation_passes_possible_evidence_to_its_declaration_writer(monkeypatch):
+def test_creation_passes_contains_evidence_to_its_declaration_writer(monkeypatch):
     session, (labels, _) = run_creation(monkeypatch, names=['dried apricots'])
     writes = {p['allergen']: p['ingredient_hits'] for q, p in session.calls if 'UNWIND $ingredient_hits' in q}
     assert labels == []
-    assert writes == {'sulphites': [{'name': 'dried apricots', 'hits': ['dried apricot'], 'presence': 'possible'}]}
+    # owner 28 Nov: umbrella words are contains, not possible
+    assert writes == {'sulphites': [{'name': 'dried apricots', 'hits': ['dried apricot'], 'presence': 'contains'}]}
 
 
 def test_import_retains_metadata_with_qualified_origin(monkeypatch):

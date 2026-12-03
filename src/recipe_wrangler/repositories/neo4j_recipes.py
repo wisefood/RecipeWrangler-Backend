@@ -30,8 +30,8 @@ from recipe_wrangler.utils.food_ontology import (
     FATO_ALLERGEN_DECLARATION_CLASS_IRI,
     allergen_name_terms,
 )
-from recipe_wrangler.utils.diet_tags import compute_diet_tags
-from recipe_wrangler.utils.es_recipe_evidence import allergen_filter_values, recipe_allergen_fields
+from recipe_wrangler.utils.diet_tags import DIET_TAG_NAMES, compute_diet_tags
+from recipe_wrangler.utils.es_recipe_evidence import allergen_filter_values, diet_gating_allergens, recipe_allergen_fields
 from recipe_wrangler.utils.foodon_matching import (
     fetch_label_index,
     ingredient_link_batches,
@@ -83,6 +83,38 @@ def replace_recipe_nutrition_claims(recipe_id: str, claims: list[str]) -> None:
                 "recipe_id": recipe_id,
                 "claim_names": list(NUTRITION_CLAIM_TAG_NAMES),
                 "claims": accepted,
+            },
+        )
+
+
+def replace_recipe_diet_tags(recipe_id: str, diet_tags: list[str]) -> None:
+    """Replace only the diet-named HAS_TAG edges for one recipe.
+
+    The index `diet_tags` are the source of truth (owner decision 28 Nov), so the
+    graph edges follow them instead of the other way round — otherwise every
+    projection that recomputes `diet_tags` leaves the graph stale again.
+    """
+    names = {name.lower() for name in DIET_TAG_NAMES}
+    accepted = [name for name in dict.fromkeys(diet_tags) if name.lower() in names]
+    with driver.session() as session:
+        session.run(
+            """
+            MATCH (r:Recipe)
+            WHERE r.recipe_id = $recipe_id OR r.id = $recipe_id
+            OPTIONAL MATCH (r)-[rel:HAS_TAG]->(old:Tag)
+            WHERE lower(old.name) IN $diet_lower
+            WITH r, collect(rel) AS obsolete
+            FOREACH (old_rel IN obsolete | DELETE old_rel)
+            FOREACH (tag IN $tags |
+                MERGE (t:Tag {name: tag})
+                SET t.category = 'dietary'
+                MERGE (r)-[:HAS_TAG]->(t)
+            )
+            """,
+            {
+                "recipe_id": recipe_id,
+                "diet_lower": sorted(names),
+                "tags": accepted,
             },
         )
 
@@ -737,9 +769,10 @@ def upsert_recipe_to_neo4j(
         # "not_suitable" or "unknown" -- never "suitable" -- matching the
         # restraint the batch classifier itself uses for its own keyword path.
         allergen_set = set(full_allergens)
+        keyword_evidence = detect_allergen_evidence_from_names(ingredient_names)
         for group in SUPPORTED_CONSUMER_GROUPS:
             status, blocking = _classify_recipe_suitability(
-                title, ingredient_names, allergen_set, group
+                title, ingredient_names, allergen_set, group, evidence=keyword_evidence
             )
             session.run(
                 """
@@ -854,7 +887,8 @@ _SUITABILITY_NAME_EXCLUSIONS: dict[str, list[str]] = {
 
 
 def _classify_recipe_suitability(
-    title: str, ingredient_names: list[str], allergens: set[str], group: str
+    title: str, ingredient_names: list[str], allergens: set[str], group: str,
+    evidence: list[dict[str, Any]] | None = None,
 ) -> tuple[str, list[str]]:
     """Keyword-only vegan/vegetarian check for one recipe's title + ingredients.
 
@@ -876,7 +910,8 @@ def _classify_recipe_suitability(
     blocking_names = sorted({name for name in ingredient_names if _blocked(name)})
     title_hits, title_presence = dietary_title_evidence(title or '', group)
     title_blocked = bool(title_hits) and title_presence == 'contains'
-    if blocking_names or title_blocked or (allergens & set(rule["blocking_allergens"])):
+    gating = diet_gating_allergens(set(allergens), evidence) if evidence is not None else set(allergens)
+    if blocking_names or title_blocked or (gating & set(rule["blocking_allergens"])):
         return "not_suitable", blocking_names
     return "unknown", []
 
@@ -993,7 +1028,7 @@ def _allergen_lexical_hits(name: str, allergen: str) -> list[str]:
             keywords = ["wheat", "spelt", "durum", "semolina", "bulgur", "seitan"]
             clause = re.sub(r"\bwheat\s*(?:&\s*gluten\s*)?[ -]*free\b", " ", clause)
         if allergen in {"tree_nut", "peanut"}:
-            clause = re.sub(r"\b(?:pine[\s-]*nuts?|chestnuts?)\b", " ", clause)
+            clause = re.sub(r"\b(?:pine[\s-]*nuts?|chestnuts?|ginger[\s-]*nuts?|soya?[\s-]*nuts?)\b", " ", clause)
         if allergen == "peanut":
             clause = re.sub(r"\b(?:cashew|almond|hazel|brazil|macadamia|pecan|pistachio)[\s-]+nuts?\b", " ", clause)
         if allergen == "sulphites" and re.search(

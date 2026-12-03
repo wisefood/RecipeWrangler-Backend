@@ -224,6 +224,7 @@ def test_source_line_low_fat_cheddar_retrieval(monkeypatch,supported,conflicts,i
         'evaluation_key':'retry-key','source_facts':facts('Cheese, Cheddar type, half fat','reduced',incomplete)}
     engine=object.__new__(MatchingEngine)
     engine._match=Mock(side_effect=[before,after])
+    engine._lower_fat_selection=Mock(return_value=None)
     result=MatchingEngine.resolve.__wrapped__(engine,'cheddar cheese','irish','30g of low-fat cheddar cheese, grated')
     if accepted:
         assert result is not after

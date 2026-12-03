@@ -4,7 +4,11 @@ from __future__ import annotations
 
 from typing import Any
 
-from recipe_wrangler.utils.food_ontology import ALLERGEN_ONTOLOGY_MAPPINGS, expand_allergen_exclusions
+from recipe_wrangler.utils.food_ontology import (
+    ALLERGEN_ONTOLOGY_MAPPINGS,
+    UMBRELLA_NON_GATING_KEYWORDS,
+    expand_allergen_exclusions,
+)
 
 from recipe_wrangler.utils.consumer_suitability import (
     GROUP_RULES,
@@ -190,7 +194,7 @@ def normalize_consumer_suitability(
     ]) if isinstance(evidence, (list, tuple)) else set()
     for item in assessments:
         blocking = set(GROUP_RULES[item["group"]]["blocking_allergens"])
-        if detected & blocking:
+        if diet_gating_allergens(detected, evidence) & blocking:
             item["status"] = "not_suitable"
             item["reason_codes"] = sorted((set(item["reason_codes"]) - {"all_ingredients_suitable"}) | {"allergen_evidence"})
             item["sources"] = sorted(set(item["sources"]) | {"allergen_evidence"})
@@ -208,6 +212,33 @@ def suitable_groups(assessments: list[dict[str, Any]]) -> list[str]:
         for item in assessments
         if item.get("status") == "suitable"
     ]
+
+
+def diet_gating_allergens(detected: set[str], evidence: object) -> set[str]:
+    """Allergens that may gate diet suitability.
+
+    18 Nov owner decision: "may contain" never gates suitability. The 28 Nov umbrella
+    words are contains for allergen search exclusion but must stay non-gating for diet,
+    so a detected allergen gates only when some contains evidence hit is not an umbrella
+    word (or when it comes from graph edges, i.e. is not keyword-derived at all).
+    """
+    kw_contains: dict[str, bool] = {}
+    possible_only: set[str] = set()
+    for row in evidence if isinstance(evidence, (list, tuple)) else []:
+        if not isinstance(row, dict):
+            continue
+        allergen = _clean_lower(row.get("allergen"))
+        presence = _clean_lower(row.get("presence")) or "contains"
+        if not allergen:
+            continue
+        if presence not in {"contains", "present"}:
+            possible_only.add(allergen)
+            continue
+        hits = {_clean_lower(h) for h in (row.get("keyword_matches") or []) if isinstance(h, str)}
+        real = hits - UMBRELLA_NON_GATING_KEYWORDS.get(allergen, frozenset())
+        kw_contains[allergen] = kw_contains.get(allergen, False) or bool(real)
+    # an allergen with only possible/unknown evidence rows never gates (same rule as the graph classifier)
+    return {a for a in detected if kw_contains.get(a, a not in possible_only)}
 
 
 def recipe_consumer_fields(value: object = None, *, allergens: object = None, evidence: object = None) -> dict[str, Any]:

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException, Path, Query
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Path, Query
 
 from .schemas import (
     AdaptationResponse,
@@ -28,11 +28,14 @@ def stored_adaptation(
     region: Literal["IE", "HU", "SI", "EU"] = Query(..., description="Region of the adaptation."),
     allergens: list[str] = Query([], description="User's allergens; no swap may contain them."),
     diet: Literal["vegan", "vegetarian", "pescatarian"] | None = Query(None, description="User's diet; no swap may break it."),
+    background_tasks: BackgroundTasks = None,
 ) -> dict:
-    """The adaptation of a recipe for one mode and region, in the same shape for every mode: the stored row, or the engine's answer when
-    nothing is stored (nutrition: minutes) or the mode recomputes for restrictions (sustainability). Restricted nutrition checks the stored swap."""
+    """The adaptation of a recipe for one mode and region, in the same shape for every mode: the stored row, or the home-region stored row
+    marked with that region when this region has none. A recipe with no stored row at all answers `pending` and runs the engine in the
+    background — poll again for the result. Restricted requests on a recomputing mode still run the engine; restricted nutrition checks
+    the stored swap."""
     from .adaptation_row import adaptation_row
-    row = adaptation_row(recipe_id, mode, region, allergens, diet)
+    row = adaptation_row(recipe_id, mode, region, allergens, diet, background=background_tasks.add_task if background_tasks else None)
     if row is None:
         raise HTTPException(status_code=404, detail=f"No {mode} adaptation for recipe {recipe_id} in region {region}.")
     return row

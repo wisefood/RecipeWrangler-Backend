@@ -72,3 +72,14 @@ def test_empty_refresh_does_no_graph_work():
     with patch.object(neo4j_utils, "driver") as driver:
         assert classification.refresh_recipe_suitability([]) == 0
     driver.session.return_value.__enter__.return_value.execute_write.assert_not_called()
+
+
+def test_graph_classifier_ignores_possible_and_umbrella_allergen_edges():
+    from recipe_wrangler.utils import dietary_classification as dc
+    pairs = dc._group_params('vegan')['umbrella_pairs']
+    assert 'milk|stock' in pairs and 'egg|broth' in pairs and 'wheat|soy sauce' in pairs
+    gate = dc._gates('ha', 'allergen')
+    # 'possible' edges never gate; keyword-only umbrella words never gate; real evidence still does
+    assert "IN ['contains', 'present', '']" in gate
+    assert "coalesce(ha.sources, []) = ['keyword']" in gate
+    assert '$umbrella_pairs' in gate

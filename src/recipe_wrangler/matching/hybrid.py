@@ -150,17 +150,17 @@ class HybridAnnotator:
             for match in re.finditer(r'\bslices?\b', prepared[:head['start']], re.I):
                 assert_value('qualifiers.portion_unit', 'slice', match, 'explicit_portion_not_food_identity')
         if head:
-            for value, pattern in [('semi_skimmed', r'\b(?:semi[- ]|partly |partially )skimmed\b'),
-                                   ('skimmed', r'(?<!semi )(?<!semi-)(?<!partly )(?<!partially )\bskimmed\b'),
+            for value, pattern in [('semi_skimmed', r'\b(?:semi[- ]|partly |partially )skim(?:med)?\b'),
+                                   ('skimmed', r'(?<!semi )(?<!semi-)(?<!partly )(?<!partially )\bskim(?:med)?\b'),
                                    ('low', r'\blow[- ]?fat\b'),
-                                   ('reduced', r'\b(?:reduced|half)[- ]fat\b'),
+                                   ('reduced', r'\b(?:(?:reduced|half)[- ]fat|fat[- ]reduced|reduced[- ]calorie)\b'),
                                    *([('reduced', r'\b(?:light|lite)\b')] if LIGHT_MEANS_FAT.search(prepared) else []),
-                                   ('fat_free', r'\bfat[- ]free\b'),
+                                   ('fat_free', r'\b(?:fat[- ]free|non[- ]?fat)\b'),
                                    ('whole', r'\b(?:whole[- ]fat|full[- ]fat|whole)\b')]:
                 for match in re.finditer(pattern, prepared, re.I):
                     if family == 'milk' or value in {'low', 'reduced', 'fat_free'}:
                         assert_value('fat_level', value, match, 'explicit_fat_class')
-            for match in re.finditer(r'\b(?:fat\s*)?\d+(?:[.,]\d+)?\s*%(?:\s*fat\b)?', prepared, re.I):
+            for match in re.finditer(r'\b(?:fat\s*)?\d+(?:[.,]\d+)?\s*%(?:\s*fat\b(?![- ]free))?', prepared, re.I):
                 if family != 'milk' and not re.search(r'\bfat\b', match.group(), re.I):
                     continue
                 assert_value('fat_content_description', match.group(), match, 'explicit_numeric_fat')
@@ -289,7 +289,7 @@ def assess_compatibility(query: dict, candidate: dict, *, exact_description: boo
             continue
         relation = ('needs_review' if left is None or right is None else 'agree' if left == right
                     else 'needs_review' if field in REVIEW_DIFFERENCES or (
-                        field == 'fat_level' and {left, right} in ({'low', 'semi_skimmed'},{'low','reduced'})) else 'reject')
+                        field == 'fat_level' and {left, right} in ({'low', 'semi_skimmed'},{'low','reduced'},{'fat_free','skimmed'})) else 'reject')
         record('property.' + field, relation, left, right)
     for field in ['added_fat', 'product_style', 'added_salt', 'cooking_medium',
                   'cooking_medium_added_salt', 'contains_egg', 'pasta_shape', 'coating']:

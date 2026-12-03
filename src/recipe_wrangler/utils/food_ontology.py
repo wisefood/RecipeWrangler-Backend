@@ -406,7 +406,7 @@ ALLERGEN_DETECTION_RULES: dict[str, dict[str, list[str]]] = {
         "keywords": [
             "milk", "cheese", "butter", "cream", "yogurt", "yoghurt", "whey",
             "casein", "lactose", "ghee", "curd", "kefir", "pesto", "white chocolate",
-            *DAIRY_PRODUCT_KEYWORDS,
+            *DAIRY_PRODUCT_KEYWORDS, "stock", "broth",
         ],
     },
     "egg": {
@@ -417,7 +417,7 @@ ALLERGEN_DETECTION_RULES: dict[str, dict[str, list[str]]] = {
         ],
         "keywords": [
             "egg", "egg white", "egg yolk", "omelet", "mayonnaise", "mayo", "aioli",
-            "meringue", "albumen", "sponge cake",
+            "meringue", "albumen", "sponge cake", "stock", "broth",
         ],
     },
     "peanut": {
@@ -432,6 +432,8 @@ ALLERGEN_DETECTION_RULES: dict[str, dict[str, list[str]]] = {
             # Satay/saté sauce is peanut-based; recipes often name the dish
             # without ever listing "peanut" as an ingredient.
             "satay", "sate", "saté", "mole sauce", "mole paste",
+            # A generic "nuts" or "nut butter" may be peanut: treat it as present.
+            "nut", "mixed nuts",
         ],
     },
     "tree_nut": {
@@ -445,7 +447,7 @@ ALLERGEN_DETECTION_RULES: dict[str, dict[str, list[str]]] = {
         "keywords": [
             "almond", "walnut", "pecan", "cashew", "pistachio", "hazelnut",
             "macadamia", "brazil nut", "romesco", "praline", "marzipan",
-            "nut", "mixed nuts",
+            "nut", "mixed nuts", "pesto",
         ],
     },
     "wheat": {
@@ -461,7 +463,7 @@ ALLERGEN_DETECTION_RULES: dict[str, dict[str, list[str]]] = {
         "keywords": [
             "wheat", "whole wheat", "durum", "semolina", "farina", "graham",
             "spelt", "bulgur", "seitan", "gluten", "roux",
-            *_WHEAT_PRODUCT_KEYWORDS,
+            *_WHEAT_PRODUCT_KEYWORDS, "stock", "broth", "tortilla", "soy sauce",
         ],
     },
     "soy": {
@@ -482,6 +484,9 @@ ALLERGEN_DETECTION_RULES: dict[str, dict[str, list[str]]] = {
             "soy sauce", "tamari", "shoyu", "soy lecithin", "lecithin (soy)",
             "textured vegetable protein", "tvp", "soy protein", "soy isolate",
             "soy flour", "soy oil", "soy milk", "soymilk", "soy yogurt", "natto",
+            # Margarine is commonly made with soybean oil or soy lecithin; the line rarely says so
+            # (owner rule 28 Nov: over-warning is safe, a missed allergen is not).
+            "margarine",
         ],
     },
     "fish": {
@@ -502,7 +507,7 @@ ALLERGEN_DETECTION_RULES: dict[str, dict[str, list[str]]] = {
             "herring", "kipper", "pilchard", "sprat", "mullet", "john dory",
             "barramundi", "kingfish", "ling", "perch", "pike", "carp",
             "fish sauce", "nam pla", "nuoc mam",
-            "worcestershire sauce", "worcester sauce", "caesar dressing",
+            "worcestershire sauce", "worcester sauce", "caesar dressing", "seafood", "worcestershire",
         ],
     },
     "crustacean_shellfish": {
@@ -513,7 +518,7 @@ ALLERGEN_DETECTION_RULES: dict[str, dict[str, list[str]]] = {
             "FOODON_00002239",  # shrimp food product
         ],
         "keywords": [
-            "crab", "crabmeat", "lobster", "shrimp", "brownshrimp", "prawn", "crustacean", "langostino",
+            "crab", "crabmeat", "lobster", "shrimp", "brownshrimp", "prawn", "crustacean", "langostino", "seafood", "shellfish",
         ],
     },
     "sesame": {
@@ -527,7 +532,7 @@ ALLERGEN_DETECTION_RULES: dict[str, dict[str, list[str]]] = {
         ],
         "keywords": [
             "sesame", "tahini", "sesame oil", "sesame seed", "sesame paste",
-            "hummus", "houmous", "halva",
+            "hummus", "houmous", "halva", "seeds",
         ],
     },
     "gluten": {
@@ -548,7 +553,7 @@ ALLERGEN_DETECTION_RULES: dict[str, dict[str, list[str]]] = {
             "gluten", "wheat", "barley", "rye", "spelt", "kamut", "farro",
             "durum", "bulgur", "malt", "soy sauce", "seitan",
             "brewer's yeast", "modified food starch", "roux", "gravy",
-            "oats", *_WHEAT_PRODUCT_KEYWORDS,
+            "oats", *_WHEAT_PRODUCT_KEYWORDS, "cereal", "stock", "broth", "tortilla",
         ],
     },
     "celery": {
@@ -556,7 +561,8 @@ ALLERGEN_DETECTION_RULES: dict[str, dict[str, list[str]]] = {
             "FOODON_00001704",  # celery food product
             "FOODON_00001705",  # leaf celery food product
         ],
-        "keywords": ["celery", "celeriac", "celery seed", "celery salt"],
+        "keywords": ["celery", "celeriac", "celery seed", "celery salt", "stock", "broth",
+        ],
     },
     "mustard": {
         "roots": ["FOODON_00002053"],  # mustard food product
@@ -573,7 +579,7 @@ ALLERGEN_DETECTION_RULES: dict[str, dict[str, list[str]]] = {
             "metabisulfite", "bisulphite", "bisulfite", "sodium sulphite",
             "sodium sulfite", "potassium sulphite", "potassium sulfite",
             "e220", "e221", "e222", "e223", "e224", "e225", "e226", "e227",
-            "e228", "wine", "champagne", "vermouth",
+            "e228", "wine", "champagne", "vermouth", "mirin", "sherry", "cider", "wine vinegar", "raisins", "raisin", "sultanas", "sultana", "dried apricot", "dried cranberries", "dried fruit", "dried prunes", "dried apple",
         ],
     },
     "lupin": {
@@ -588,28 +594,43 @@ ALLERGEN_DETECTION_RULES: dict[str, dict[str, list[str]]] = {
         "keywords": [
             "mollusc", "mollusk", "clam", "mussel", "oyster", "scallop",
             "squid", "calamari", "octopus", "cuttlefish", "whelk", "cockle", "abalone",
-            "snail",
+            "snail", "seafood", "shellfish",
         ],
     },
 }
 
-# Product names suggest these allergens, but do not establish their formulation.
-# These retain the owner's possible policy; named grape wine has a separate default.
+# Product names that may suggest an allergen without establishing its formulation stay
+# "possible" (warned, not excluded). Reviewed 2026-11-28 (owner: conservative — over-warning
+# is safe, a wrong "no allergen" is not): the umbrella words formerly listed here moved to
+# ALLERGEN_DETECTION_RULES as "contains" — stock/broth (milk, egg, wheat, gluten, celery),
+# soy sauce / tortilla / modified food starch (wheat, gluten), pesto (milk, tree_nut),
+# aioli (egg), mole (peanut), romesco / praline (tree_nut), caesar dressing (fish),
+# hummus (sesame), and the sulphite-prone list (mirin, sherry, cider, wine vinegar, dried
+# fruit); seafood/shellfish (crustacean_shellfish, molluscs, fish), cereal (gluten),
+# seeds (sesame) and bare worcestershire (fish) were added there as well.
+# Named grape wine has a separate default.
 ALLERGEN_POSSIBLE_KEYWORDS: dict[str, list[str]] = {
-    "milk": ["pesto", "dark chocolate", "spread", "stock", "broth"],
-    "egg": ["aioli", "stock", "broth"],
-    "peanut": ["mole sauce", "mole paste", "nut", "mixed nuts"],
-    "tree_nut": ["nut", "mixed nuts", "romesco", "praline", "pesto"],
-    "wheat": ["soy sauce", "stock", "broth", "tortilla"],
-    "gluten": ["soy sauce", "stock", "broth", "tortilla", "modified food starch"],
-    "fish": ["caesar dressing"],
-    "sesame": ["hummus", "houmous"],
-    "celery": ["stock", "broth"],
-    "sulphites": [
-        "mirin", "sherry", "cider", "wine vinegar", "raisins", "raisin",
-        "sultanas", "sultana", "dried apricot", "dried cranberries", "dried fruit",
-        "dried prunes", "dried apple",
-    ],
+    "milk": ["dark chocolate", "spread"],
+}
+
+# Reviewed 2026-11-28: the umbrella words promoted to contains above are excluded by
+# allergen search, but per the owner's 18 Nov decision "may contain" never gates diet
+# suitability — so the diet path treats contains hits whose keywords are only in this
+# map as non-gating. (seafood/shellfish are NOT here: they are real animal products
+# and do gate vegan/vegetarian.)
+UMBRELLA_NON_GATING_KEYWORDS: dict[str, frozenset[str]] = {
+    "milk": frozenset({"stock", "broth", "pesto"}),
+    "egg": frozenset({"stock", "broth", "aioli"}),
+    "wheat": frozenset({"stock", "broth", "tortilla", "soy sauce"}),
+    "gluten": frozenset({"cereal", "stock", "broth", "tortilla", "soy sauce", "modified food starch"}),
+    "celery": frozenset({"stock", "broth"}),
+    "tree_nut": frozenset({"pesto", "romesco", "praline"}),
+    "peanut": frozenset({"mole sauce", "mole paste"}),
+    "fish": frozenset({"caesar dressing", "worcestershire"}),
+    "sesame": frozenset({"seeds", "hummus", "houmous"}),
+    "sulphites": frozenset({"mirin", "sherry", "cider", "wine vinegar", "raisins", "raisin",
+                           "sultanas", "sultana", "dried apricot", "dried cranberries",
+                           "dried fruit", "dried prunes", "dried apple"}),
 }
 
 MILK_PLANT_EXCLUSION_REGEXES: list[str] = [

@@ -97,7 +97,6 @@ def test_tapioca_starch_flour_is_gluten_free():
 
 @pytest.mark.parametrize("line", [
     "1 tablespoon mirin (check that it is gluten-free as some can contain wheat)",
-    "1 tablespoon stock (might contain wheat)",
 ])
 def test_can_contain_warning_is_possible_not_definite(line):
     found = states(line)

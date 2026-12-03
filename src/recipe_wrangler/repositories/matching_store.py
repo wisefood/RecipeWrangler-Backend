@@ -25,6 +25,29 @@ def release(release_id: str) -> dict:
     return dict(row)
 
 
+def legacy_twin_ids(release_id: str) -> dict[str, str]:
+    """Dropped legacy native id -> kept id, recorded in the release manifest at dedup time.
+
+    Reviewed alias pins and stored references may still name a dropped row; the
+    manifest map lets every lookup fall back to the kept twin instead of failing.
+    """
+    return dict(release(release_id)['manifest'].get('legacy_twin_ids') or {})
+
+
+def apply_legacy_twins(ids: dict, manifest: dict) -> dict:
+    """Register manifest twin aliases in an id index: ids[(collection, dropped)] = ids[(collection, kept)]."""
+    twins = manifest.get('legacy_twin_ids') or {}
+    if not twins:
+        return ids
+    collections = {key[0] for key in ids}
+    for dropped, kept in twins.items():
+        for collection in collections:
+            row = ids.get((collection, kept))
+            if row is not None:
+                ids.setdefault((collection, dropped), row)
+    return ids
+
+
 def compositions(release_id: str) -> list[dict]:
     rows = []
     collection, candidate = '', ''
@@ -44,17 +67,30 @@ def compositions(release_id: str) -> list[dict]:
 
 def composition_records(release_id: str, collection: str, *,
                         candidate_id: str | None = None, native_id: str | None = None) -> list[dict]:
-    """Read exact released keys; native-ID duplicates are returned for adjudication."""
+    """Read exact released keys; native-ID duplicates are returned for adjudication.
+
+    An id dropped by a dedup release resolves to its kept twin via the release
+    manifest, so reviewed pins and stored references keep working.
+    """
     if (candidate_id is None) == (native_id is None):
         raise ValueError('Specify exactly one candidate_id or native_id')
     field = 'candidate_id' if candidate_id is not None else 'native_id'
+    identifier = candidate_id if candidate_id is not None else native_id
     with get_engine().connect() as c:
-        return [dict(r) for r in c.execute(text('''SELECT c.* FROM public.matching_compositions c
+        rows = [dict(r) for r in c.execute(text('''SELECT c.* FROM public.matching_compositions c
             JOIN public.matching_releases r USING(release_id)
             WHERE c.release_id=:release AND c.collection=:collection AND r.status='ready'
             AND c.''' + field + '=:identifier ORDER BY c.candidate_id'),
-            {'release': release_id, 'collection': collection,
-             'identifier': candidate_id if candidate_id is not None else native_id}).mappings()]
+            {'release': release_id, 'collection': collection, 'identifier': identifier}).mappings()]
+        if not rows:
+            twin = legacy_twin_ids(release_id).get(str(identifier))
+            if twin and twin != identifier:
+                rows = [dict(r) for r in c.execute(text('''SELECT c.* FROM public.matching_compositions c
+                    JOIN public.matching_releases r USING(release_id)
+                    WHERE c.release_id=:release AND c.collection=:collection AND r.status='ready'
+                    AND c.''' + field + '=:identifier ORDER BY c.candidate_id'),
+                    {'release': release_id, 'collection': collection, 'identifier': twin}).mappings()]
+        return rows
 
 
 def variant_composition_records(release_id: str, region_collection: str, *, dataset: str,
@@ -151,7 +187,7 @@ def insert_run(c,recipe_id: str, source: str, release_id: str | None, version: s
     c.execute(text('''INSERT INTO public.matching_profile_runs
             (run_id,recipe_id,nutrition_source,release_id,mechanism_version,input_hash,profile)
             VALUES(:id,:recipe,:source,:release,:version,:hash,CAST(:profile AS jsonb))
-            ON CONFLICT(run_id) DO NOTHING'''),{'id':run_id,'recipe':recipe_id,'source':source,
+            ON CONFLICT(run_id) DO UPDATE SET created_at=now()'''),{'id':run_id,'recipe':recipe_id,'source':source,
             'release':release_id,'version':version,'hash':input_hash,
             'profile':json.dumps(profile,allow_nan=False)})
     if activate:

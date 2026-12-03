@@ -132,6 +132,118 @@ REVIEWED_SELECTIONS['evaporated fat-free milk'] = {
     'public': {'usda_sr_legacy:01097': {'food_name': 'Milk, canned, evaporated, nonfat', 'source': 'usda_sr_legacy:01097',
         'values': {'energy_kcal': 78.0, 'protein_g': 7.55, 'fat_g': 0.2, 'saturated_fat_g': 0.121, 'carbs_g': 11.35,
                    'sugar_g': 11.35, 'fibre_g': 0.0, 'sodium_mg': 115.0}}}}
+# Reviewed 2026-12-01 (unresolved real ingredients): each record is the same food or the nearest one in the release.
+for _names, _identifier, _label, _reason in (
+    (('lemongrass stalk', 'lemongrass stalks'), 'efsa_czech:1041', 'Spices, lemon grass', None),
+    (('nigella seeds',), 'efsa_czech:924', 'Seeds, black-caraway black cumin', 'Black cumin seed record used for nigella; a line that offers black sesame as an alternative is approximate.'),
+    (('turmeric',), 'efsa_serbia:0003975', 'Turmeric, powder', 'Ground turmeric record; a fresh-root line is approximate.'),
+    (('fenugreek leaves',), 'cofid:13-243', 'Fenugreek leaves, raw', None),
+    (('poppy seeds',), 'nevo:2805', 'Poppy seeds', None),
+    (('panko',), 'nevo:1013', 'Bread crumbs', 'Dry bread crumbs record used for panko; texture differs, composition is close.'),
+    (('eschalot',), 'efsa_czech:622', 'Onion shallot raw', None),
+    (('reduced-fat tasty or cheddar cheese',), 'cofid:12-348', 'Cheese, Cheddar type, half fat', None),
+    (('low-fat feta cheese',), 'catalogue:["Italian Food Composition Database CREA AN updated 2024","EFSA EU FCDB 2026","162000"]', 'Cheese, feta',
+     'Full-fat feta record used; the released set has no reduced-fat feta, so fat and energy are overstated.'),
+    (('char siu sauce',), 'matvaretabellen:10.197', 'Hoisin sauce, home-made', 'Hoisin sauce record used for char siu sauce; both are sweet fermented soy sauces.'),
+    (('harissa spice',), 'ciqual:11112', 'Harissa (hot spicy sauce), prepacked', 'Prepacked harissa sauce record used for a harissa spice line.'),
+    (('sambal', 'sambal paste', 'chilli bean paste', 'black bean chilli paste', 'mild chilli paste', 'medium chilli paste',
+      'thai chilli paste', 'chilli garlic stir-fry paste'), 'cofid:17-719', 'Chilli sauce', 'Chilli sauce record used for a chilli paste; salt and chilli share may differ.'),
+    (('lebanese breads', 'wheatmeal lebanese bread', 'wholemeal lebanese bread rounds'), 'cofid:11-974', 'Bread, pitta, white',
+     'White pitta record used for Lebanese bread; wholemeal versions have more fibre.'),
+    (('baps',), 'cofid:11-985', 'Bread rolls, white, crusty', None),
+    (('corncobs',), 'cofid:13-623', "Sweetcorn, kernels, 'on-the-cob', raw, weighed with core", 'Record is weighed with the core, matching a whole cob.'),
+):
+    for _name in _names:
+        REVIEWED_SELECTIONS.setdefault(_name, {'alias': _name, 'eu_food_id': _identifier, 'food_name': _label, 'note': 'reviewed 2026-12-01',
+                                               **({'approximate': _reason} if _reason else {})})
+        if _reason:
+            APPROXIMATE_NAMES.setdefault(_name, _reason)
+# Fills are keyed by the long catalogue id for some CoFID/CIQUAL records, but lines select the short id; mirror them.
+for _key, _fill in list(RECORD_FILLS.items()):
+    if _key.startswith('catalogue:["CoFID"'):
+        RECORD_FILLS.setdefault('cofid:' + json.loads(_key[len('catalogue:'):])[-1], _fill)
+# Reviewed 2026-12-01: same-food values already in the release.
+RECORD_FILLS.setdefault('ciqual:28812', {}).setdefault('sodium_mg', {'source': 'slv:1008', 'value': 1840.0})
+RECORD_FILLS.setdefault('cofid:17-722', {}).setdefault('saturated_fat_g', {'source': 'ciqual:11051', 'value': 4.39})
+# Reviewed 2026-11-26 (calorie outliers): stated forms the plain match turned into another kind of food.
+for _name, _identifier, _label in (
+    ('fresh pasta', 'fineli:31256', 'FRESH PASTA, CONTAINS EGG'),
+    ('oven sweet potato fries', 'catalogue:["Finnish Food Composition database Fineli 2025","EFSA EU FCDB 2026","34672"]', 'SWEET POTATO FRIES, OVEN-BAKED'),
+):
+    REVIEWED_SELECTIONS[_name] = {'alias': _name, 'eu_food_id': _identifier, 'food_name': _label, 'note': 'reviewed 2026-11-26'}
+# Frozen kumara chips are oven fries; the 2026-11-05 entry pointed at crisps (532 kcal/100 g).
+REVIEWED_SELECTIONS['kumara sweet-potato chips'] = {**REVIEWED_SELECTIONS['oven sweet potato fries'], 'alias': 'kumara sweet-potato chips',
+    'approximate': 'Frozen kumara (sweet potato) chips estimated with oven-baked sweet potato fries.'}
+APPROXIMATE_NAMES['kumara sweet-potato chips'] = REVIEWED_SELECTIONS['kumara sweet-potato chips']['approximate']
+# Reviewed 2026-11-29: plain ice matched 'Ice lolly' (315 kcal); it is frozen water, as in 'ice water'.
+for _name in ('ice', 'ice cubes'):
+    REVIEWED_SELECTIONS[_name] = {**REVIEWED_SELECTIONS['ice water'], 'alias': _name, 'note': 'reviewed 2026-11-29'}
+# Skim and nonfat milk: only the whole-milk record was matched; CoFID (UK) has the skimmed record.
+REVIEWED_SELECTIONS['nonfat milk'] = {'alias': 'nonfat milk', 'eu_food_id': 'cofid:12-307', 'food_name': 'Milk, skimmed, pasteurised, average',
+    'confirmed': True, 'note': 'reviewed 2026-11-29'}
+# Reviewed 2026-11-30: nonfat/fat-free yogurt lines (incl. "nonfat or low-fat plain yogurt",
+# whose "or" defers fat recovery) priced generic yogurt (65 kcal/100 g).
+REVIEWED_SELECTIONS['nonfat yogurt'] = {'alias': 'nonfat yogurt', 'eu_food_id': 'cofid:12-533', 'food_name': 'Yogurt, virtually fat free/diet, plain',
+    'confirmed': True, 'note': 'reviewed 2026-11-30'}
+# Reviewed 2026-11-30: a line that states semi-dried/sun-dried tomatoes priced raw tomato
+# (17.5 kcal/100 g instead of 296) when the parsed name was just "tomatoes".
+REVIEWED_SELECTIONS['dried tomatoes'] = {'alias': 'dried tomatoes', 'eu_food_id': 'efsa_portugal:230001', 'food_name': 'Dried tomato',
+    'canned': 'efsa_portugal:230001',  # a "jar ... in oil, drained" line reads as canned; same dried record
+    'confirmed': True, 'note': 'reviewed 2026-11-30'}
+# Reviewed 2026-11-29 (owner: use the European tables): the plain record priced lower-fat cheese and sour cream lines at full-fat calories.
+_LOWER_FAT_RECORDS = (
+    ('cheddar', r'\b(?:cheddar|tasty cheese)\b', 'cofid:12-548', "Cheese, Cheddar type, '30% less fat'"),
+    ('cheddar half fat', r'\b(?:cheddar|tasty cheese)\b', 'cofid:12-348', 'Cheese, Cheddar type, half fat'),
+    ('cream cheese', r'\bcream cheese\b', 'catalogue:["Norwegian Food Composition Database 2026","EFSA EU FCDB 2026","58"]', 'Cream cheese, light, Philadelphia'),
+    ('sour cream', r'\bsour cream\b', 'fineli:615', 'SOUR CREAM, 10-12% FAT'),
+    # Reviewed 2026-11-30: "low-fat plain or vanilla yogurt" defers fat recovery on the
+    # "or" and priced generic/whole yogurt (65/98 kcal/100 g); CoFID has the low-fat record.
+    ('yogurt', r'\byogh?urt\b', 'cofid:12-379', 'Yogurt, low fat, plain'),
+    ('mozzarella', r'\bmozzarella\b', 'matvaretabellen:14', 'Cheese, semi-hard, low-fat, Mozzarella, Norwegian'),
+    ('mayonnaise', r'\bmayonnaise\b|\bmayo\b', 'efsa_serbia:0001632', 'Mayonnaise, light, 30% fat'),
+    # Reviewed 2026-11-30: "light and creamy" evaporated milk lost its fat qualifier to the
+    # ambiguity guard ("and"), so it priced whole (166 kcal/100 g); plain "light evaporated
+    # milk" already selects this record, so the reviewed entry only moves the "and creamy" lines.
+    ('evaporated milk', r'\bevaporated milk\b', 'efsa_portugal:35', 'Milk, evaporated'),
+)
+for _name, _pattern, _identifier, _label in _LOWER_FAT_RECORDS:
+    REVIEWED_SELECTIONS['lower-fat ' + _name] = {'alias': 'lower-fat ' + _name, 'eu_food_id': _identifier, 'food_name': _label,
+        'confirmed': True, 'approximate': 'Reviewed lower-fat European record for a line that states reduced, low, light or half fat.',
+        'note': 'reviewed 2026-11-29'}
+
+
+_FAT_QUALIFIER_RE = r'\b(?:low|reduced|half)[- ]fat\b|\bfat[- ]reduced\b|\b(?:light|lite)\b|\bpart[- ]skim\b|\bless fat\b'
+
+
+def lower_fat_name(name: str, original: str) -> str | None:
+    """Key of the reviewed lower-fat record for a line that states less fat, else None."""
+    text = f'{name} {original}'
+    if re.search(r'\bfat[- ]free\b|\bnon-?fat\b', text, re.I) or not re.search(_FAT_QUALIFIER_RE, text, re.I):
+        return None
+    if re.search(r'\bhalf[- ]fat\b', text, re.I) and re.search(r'\b(?:cheddar|tasty cheese)\b', name, re.I):
+        return 'lower-fat cheddar half fat'
+    # Mixtures name other foods: the stated fat level may not describe the dish.
+    if re.search(r'\b(?:and|with)\b', name, re.I):
+        return None
+    alt = re.search(r'\bor\b', name, re.I)
+    for key, pattern, _, _ in _LOWER_FAT_RECORDS:
+        if key == 'cheddar half fat':
+            continue
+        m = re.search(pattern, name, re.I)
+        if not m:
+            continue
+        if alt:
+            # An alternative names another food too ("mayonnaise or yogurt"): the qualifier
+            # must bind to this food, which must be the first alternative, and stand right
+            # before the food's word in the line ("light mayonnaise or plain yogurt").
+            if m.start() > alt.start():
+                continue
+            if not re.search(r'(?:' + _FAT_QUALIFIER_RE + r')\s+(?:[\w-]+\s+){0,2}' + re.escape(m.group(0)), text, re.I):
+                continue
+        return 'lower-fat ' + key
+    return None
+
+
 REVIEWED_SELECTIONS['pittas or flatbreads'] = {**REVIEWED_SELECTIONS['pittas'], 'alias': 'pittas or flatbreads'}
 REVIEWED_SELECTIONS['low-fat cheese spread triangle'] = {**REVIEWED_SELECTIONS['cheese spread triangle'], 'alias': 'low-fat cheese spread triangle'}
 
@@ -184,13 +296,30 @@ def low_salt_name(name, original):
     return 'low salt stock'
 
 
+# Reviewed 2026-11-28: the Hungarian table only has cooked pumpkin (HU00107, 78 kcal/100 g);
+# plain pumpkin lines in the hungarian region use the raw record like the other regions.
+REVIEWED_SELECTIONS['hungarian raw pumpkin'] = {'alias': 'hungarian raw pumpkin', 'eu_food_id': 'ciqual:20044', 'food_name': 'Pumpkin, raw',
+    'note': 'reviewed 2026-11-28'}
+
+# Reviewed 2026-11-28: in the irish region "pasta sauce" can land on a carbonara-type sauce record
+# (which the stated-state rule then rewrote to dry pasta); all regions use the plain pasta-sauce record.
+REVIEWED_SELECTIONS['pasta sauce'] = {'alias': 'pasta sauce', 'eu_food_id': 'efsa_iceland:1003', 'food_name': 'Sauce, pasta sauce',
+    'note': 'reviewed 2026-11-28'}
+
+
 def preferred_name(name, region):
     """Reviewed names that replace a working match where the matched record is a known outlier or ignores the stated fat level."""
     key = ' '.join(name.casefold().split())
+    if key in {'ice', 'ice cubes', 'pear halves'}:
+        return key
+    if key == 'pasta sauce':
+        return key
+    if region == 'hungarian' and key == 'pumpkin':
+        return 'hungarian raw pumpkin'
     return key if region in {'irish', 'eu'} and key in {'wholemeal flour', 'light cream cheese'} else None
 
 
-_COOKED = re.compile(r'\b(?:steamed|microwav\w*|ready[- ]to[- ](?:heat|eat)|pre-?cooked|leftover|pouch(?:es)?)\b|\bcooked\b(?=.*\b(?:rice|quinoa|couscous|pasta|noodles?|spaghetti|macaroni|penne)\b)|\bcups?\b.*\bcooked\b', re.I)
+_COOKED = re.compile(r'\b(?:steamed|microwav\w*|ready[- ]to[- ](?:heat|eat)|pre-?cooked|leftover|pouch(?:es)?|\d+[- ]second)\b|\bcooked\b(?=.*\b(?:rice|quinoa|couscous|pasta|noodles?|spaghetti|macaroni|penne)\b)|\bcups?\b.*\bcooked\b', re.I)
 _FRESH_NOODLES = re.compile(r'\b(?:shelf-|fresh\b.*\b)(?:fresh\b.*)?noodles?\b|\bnoodles?,? fresh\b', re.I)
 _COOKED_FOODS = (
     (r'\brice noodles?\b|\bvermicelli\b', 'cooked rice noodles'),
@@ -224,7 +353,7 @@ _LEAN_FOODS = (
     (r'\bbeef\b', 'lean beef'),
 )
 _BONE_FOODS = (
-    (r'\blamb\b.*\bcutlets?\b', 'lamb cutlets with bone', 'trimmed lamb cutlets with bone'),
+    (r'\blamb\b.*\b(?:cutlets?|racks?)\b', 'lamb cutlets with bone', 'trimmed lamb cutlets with bone'),
     (r'\blamb\b.*\bchops?\b', 'lamb chops with bone', 'trimmed lamb chops with bone'),
     (r'\blamb\b.*\bshanks?\b', 'lamb shanks with bone', None),
     (r'\bpork\b.*\b(?:chops?|cutlets?)\b', 'pork chops with bone', 'trimmed pork chops'),
@@ -244,12 +373,39 @@ def _unspecified_food_name(text, matched):
         return 'ground paprika'
     if re.search(r'\bgrated\b', text) and re.search(r'\b(?:low|reduced)[- ]fat\b', text) and 'cheese' in text and re.search(r'cream|soft|spread', matched, re.I):
         return 'grated low-fat cheese'
-    if re.search(r'\b(?:tagliatelle|fettuccine|linguine|spaghetti|pasta)\b', text) and re.search(r'carbonara|prepacked|ready[- ]meal', matched, re.I):
+    # A plain pasta line that landed on a carbonara or ready-meal record is dry pasta; a line that
+    # itself says "sauce" (e.g. "pasta sauce") is a sauce, even if the record is carbonara-type.
+    if re.search(r'\b(?:tagliatelle|fettuccine|linguine|spaghetti|pasta)\b', text) and not re.search(r'\bsauce\b', text) \
+            and re.search(r'carbonara|prepacked|ready[- ]meal', matched, re.I):
         return 'dried pasta'
     if re.search(r'(?:low|reduced)[- ]fat (?:margarine|spread)|margarine.*low[- ]fat', text) and re.search(r'baking fat|^margarine\b', matched, re.I):
         return 'low fat spread'
     if re.search(r'\boranges?\b', text) and not re.search(r'juice|zest|peel|marmalade|rind', text) and re.search(r'^oranges?,? raw', matched, re.I):
         return 'oranges'
+    return None
+
+
+_PULSE = r'\b(?:beans?|lentils?|chick ?peas?|garbanzos?)\b'
+
+
+def _wrong_class_name(food, original, matched):
+    """Reviewed record where the match is another kind of food than the line states (calorie outliers, 26 Nov)."""
+    key = ' '.join(food.split())
+    # "butter or cannellini beans" -> Butter, "white or mixed beans" -> Sugar: a pulse line must land on a pulse.
+    if re.search(_PULSE, food) and re.match(r'(?:butter|sugar|margarine|honey|syrup|oil)\b', matched or '', re.I) \
+            and not re.search(_PULSE, matched, re.I):
+        return key if key in REVIEWED_SELECTIONS else None
+    if re.search(r'\b(?:peppers?|capsicums?)\b', f'{food} {original}', re.I) and re.search(
+            r'\b(?:roast(?:ed)?|grilled|chargrilled|strips?)\b', original, re.I) and re.search(r'black pepper|white pepper|ground', matched, re.I):
+        return 'roasted red peppers'
+    if re.search(r'\bfresh\b[^,]*\b(?:pasta|tagliatelle|fettuccine|linguine|pappardelle|lasagne)\b', original, re.I) and re.search(r'\bdr(?:y|ied)\b', matched, re.I):
+        return 'fresh pasta'
+    if re.search(r'\bsweet[- ]?potato|\bkumara\b', food) and re.search(r'\b(?:chips|fries|wedges)\b', food) and re.search(r'\bfrozen\b|\boven\b', original, re.I) \
+            and re.search(r'\bsnacks?\b|\bcrisps\b', matched, re.I):
+        return 'oven sweet potato fries'
+    if re.search(r'\bpork\b', food) and re.search(r'\bbelly\b', matched, re.I) and not re.search(
+            r'\b(?:belly|ground|minced?|smoked|cured|bacon|ribs?|ham)\b', f'{food} {original}', re.I):
+        return 'lean pork'
     return None
 
 
@@ -260,6 +416,9 @@ def stated_state_name(name, original, matched=''):
     unspecified = _unspecified_food_name(text, matched)
     if unspecified:
         return unspecified
+    wrong_class = _wrong_class_name(food, original, matched)
+    if wrong_class:
+        return wrong_class
     if re.search(r'\b(?:cooked|leftover|roast(?:ed)?)\b', original, re.I) and not re.search(r'\buncooked\b', original, re.I) \
             and re.search(r'\b(?:raw|fresh)\b', matched, re.I):
         cooked = next((key for pattern, key in _COOKED_STAPLES if re.search(pattern, food)), None)
@@ -281,16 +440,24 @@ def stated_state_name(name, original, matched=''):
         for pattern, key, trimmed_key in _BONE_FOODS:
             if re.search(pattern, food):
                 return trimmed_key if trimmed and trimmed_key else key
+        # "1.3kg chicken": a bare chicken weighed in kilograms is a whole bird with bone, not 1.3 kg of meat.
+        if re.fullmatch(r'(?:whole\s+)?chickens?', food.strip()) and re.search(r'\b\d+(?:\.\d+)?\s*kg\b', original, re.I):
+            return 'whole chicken with bone'
         if re.search(r'\bbone[- ]in\b|\bon the bone\b', original, re.I) and 'chicken' in food:
             return 'chicken pieces with bone'
         if re.search(r'\bbone[- ]in\b', original, re.I) and 'pork' in food:
             return 'pork chops with bone'
     if re.search(r'\b(?:sausages?|meatballs?|schnitzels?|burgers?|patt(?:y|ies))\b', food):
         return None
-    if re.search(r'\blean\b', original, re.I) and not re.search(r'\d\s*%|\blean\b', matched, re.I):
+    if re.search(r'\blean\b(?! and fat)|\btrimmed of (?:all )?(?:visible )?fat\b|\bfat[- ]trimmed\b', original, re.I) and not re.search(r'\d\s*%|\blean\b(?! and fat)', matched, re.I):
         if re.search(r'\d\s*%', original):
             return None
         return next((key for pattern, key in _LEAN_FOODS if re.search(pattern, food)), None)
+    # A line that says semi-dried/sun-dried tomatoes is the dried product, not raw tomato
+    # (26 Nov outlier: "oil-free semi-dried or sun-dried tomatoes" parsed as "tomatoes"
+    # priced raw, 17.5 vs 296 kcal/100 g).
+    if re.search(r'\bsemi[- ]?dried\b|\bsun[- ]?dried\b', text) and re.search(r'\btomato(?:es)?\b', food) and not re.search(r'dried', matched, re.I):
+        return 'dried tomatoes'
     return None
 
 

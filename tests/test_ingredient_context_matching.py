@@ -19,6 +19,8 @@ from recipe_wrangler.utils.foodon_matching import supported_existing_link, ingre
     ('egg noodles or store-bought pasta', 'wheat', 'contains'),
     ('nuts (optional)', 'tree_nut', 'possible'),
     ('sour cream (low fat is optional)', 'milk', 'contains'),
+    ('margarine', 'soy', 'contains'),
+    ('margarine or butter', 'soy', 'possible'),
 ])
 def test_scoped_allergen_evidence(name, allergen, presence):
     hits, actual = _allergen_keyword_evidence(name, allergen)
@@ -182,3 +184,23 @@ def test_broad_economic_alias_is_not_composition_evidence(name, foodon_id, label
 ])
 def test_parenthetical_preparation_does_not_separate_optional_from_food(name, allergen):
     assert _allergen_keyword_evidence(name, allergen)[1] == 'possible'
+
+
+@pytest.mark.parametrize('name', ['nuts', 'mixed nuts', 'chopped nuts', 'nut butter', 'nut roast'])
+@pytest.mark.parametrize('allergen', ['peanut', 'tree_nut'])
+def test_generic_nut_words_contain_both_nut_allergens(name, allergen):
+    assert _allergen_keyword_evidence(name, allergen)[1] == 'contains'
+
+
+@pytest.mark.parametrize('name', [
+    'nutmeg', 'butternut squash', 'coconut', 'pine nuts', 'ginger nut biscuits', 'ginger nuts',
+    'gingernut biscuits', 'soy nuts', 'soya nuts', 'soy nut butter',
+])
+@pytest.mark.parametrize('allergen', ['peanut', 'tree_nut'])
+def test_nut_lookalikes_are_not_nut_hits(name, allergen):
+    assert _allergen_keyword_evidence(name, allergen)[0] == []
+
+
+def test_nut_lookalike_does_not_mask_real_nuts_or_soy():
+    assert _allergen_keyword_evidence('ginger nut biscuits and walnuts', 'tree_nut')[1] == 'contains'
+    assert _allergen_keyword_evidence('soy nuts', 'soy')[1] == 'contains'

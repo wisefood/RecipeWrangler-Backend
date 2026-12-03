@@ -19,14 +19,14 @@ from recipe_wrangler.matching.facet_vocabulary import FacetVocabulary
 from recipe_wrangler.matching.langual import LangualVocabulary
 from recipe_wrangler.matching.foodex2 import FoodEx2Catalogue
 from recipe_wrangler.matching.candidate_gate import CompatibilityGatedCatalogue
-from recipe_wrangler.matching.occurrence_facts import recover_occurrence_facts,occurrence_key,source_description_name,stated_oil_example
+from recipe_wrangler.matching.occurrence_facts import recover_occurrence_facts,occurrence_key,source_description_name,stated_fat_level,stated_oil_example
 from recipe_wrangler.matching.nutrition_policy import SourceNutrientPolicy,calculation_decision
 from recipe_wrangler.matching.source_suitability import replacement_reason,choose_supported_occurrence_candidate,recovered_property_support,material_scope_conflicts
-from recipe_wrangler.matching.quantities import recipe_inputs,resolve_quantity,QUANTITY_VERSION,per_person_weight,adjusted_weight,effective_quantity
-from recipe_wrangler.matching.reviewed_aliases import BLOCKED_RECORDS,REVIEWED_ALIASES,APPROXIMATE_NAMES,RECORD_FILLS,REVIEWED_SELECTIONS,low_salt_name,preferred_name,stated_state_name,reviewed_record_compatible
+from recipe_wrangler.matching.quantities import recipe_inputs,resolve_quantity,QUANTITY_VERSION,per_person_weight,adjusted_weight,effective_quantity,apply_frying_oil_absorption
+from recipe_wrangler.matching.reviewed_aliases import BLOCKED_RECORDS,REVIEWED_ALIASES,APPROXIMATE_NAMES,RECORD_FILLS,REVIEWED_SELECTIONS,lower_fat_name,low_salt_name,preferred_name,stated_state_name,reviewed_record_compatible
 from recipe_wrangler.matching.completeness_repair import eligible_record, choose_complete_record, label_key
 
-VERSION='occurrence_matching_v49_last_fills'
+VERSION='occurrence_matching_v69_online_gap_fills'
 CURRENT_NATIONAL_TABLE=nm.CURRENT_NATIONAL_TABLE
 ROOT=Path(__file__).resolve().parents[3]
 ASSETS={
@@ -53,6 +53,21 @@ def build_annotator():
 def missing_metrics(source_facts):
     values=(source_facts or {}).get('values_per_100g') or {}
     return {metric for metric in METRICS if values.get(metric) is None}
+
+
+_FAT_WORD_RE=re.compile(r'\b(?:low|reduced|light|lite|half|less fat|skim)|%',re.I)
+
+
+def _label_names_food(label: str, name: str) -> bool:
+    """True when a matched record label contains the full normalised food name
+    (e.g. name 'sour cream' is named by label '12% sour cream'). Full-name
+    containment: 'reduced-fat sour cream' must NOT match 'Dips, sour-cream
+    based, ...' (only the word 'cream' overlaps there)."""
+    norm_name = ' '.join((name or '').casefold().replace('-', ' ').split())
+    if not norm_name:
+        return False
+    norm_label = ' '.join((label or '').casefold().replace('-', ' ').split())
+    return norm_name in norm_label
 
 
 def alias_index(rows):
@@ -97,6 +112,14 @@ class Catalogue:
 
 
 _COUNTED_PEPPER = re.compile(r'^\s*(?:\d+(?:[./]\d+)?|[¼½¾])\s*(?:(?:small|medium|large)\s+)?(?:(?:red|green|yellow|orange)\s+and\s+\d+\s+(?:red|green|yellow|orange)\s+)?peppers?\b', re.I)
+
+
+_SUGGESTION = re.compile(r'\s*\(\s*(?:try|or use|can use|can substitute|substitute|you can (?:also )?use)\b[^()]*\)', re.I)
+
+
+def without_suggestion(original):
+    """"flour (try half whole-wheat flour)": the bracket offers an alternative, it does not describe the food."""
+    return _SUGGESTION.sub('', original or '')
 
 
 def counted_pepper_name(name, original):
@@ -148,6 +171,9 @@ class MatchingEngine:
             if annotation.get('text_annotation'):
                 self.annotations[candidate['document']]=annotation['text_annotation']
                 self.source_cache[collection,row['candidate_id']]=annotation
+        # A dedup release drops twinned legacy rows; the manifest maps each dropped
+        # id to its kept twin so reviewed pins and stored references still resolve.
+        store.apply_legacy_twins(self.ids, self.manifest)
 
     @lru_cache(maxsize=16000)
     def search(self,collection,query,legacy=False):
@@ -208,6 +234,12 @@ class MatchingEngine:
         stated=source_description_name(name.split(',',1)[0],original,self.source_descriptions)
         return ' '.join(stated.casefold().split())==' '.join(name.casefold().split())
 
+    def _lower_fat_selection(self,key,original,region,facts):
+        provider=Catalogue(self)
+        policy=SourceNutrientPolicy(provider,self.annotator,self.records,self.profiles,self.foodex,native_values)
+        policy.annotations=self.annotations;policy.cache=self.source_cache
+        return self._reviewed_selection(key,original,region,facts,provider,policy)
+
     def _reviewed_selection(self,name,original,region,facts,provider,policy):
         """Fallback for lines normal matching left unresolved; it never replaces a working match."""
         row=REVIEWED_SELECTIONS.get(' '.join(name.casefold().split()))
@@ -240,6 +272,7 @@ class MatchingEngine:
 
     @lru_cache(maxsize=16000)
     def resolve(self,name,region,original=''):
+        original = without_suggestion(original)
         result = self._resolve(name,region,original)
         current = result.get('source_facts')
         if not current or not missing_metrics(current) or not hasattr(self, 'rows'):
@@ -277,15 +310,45 @@ class MatchingEngine:
         decision=result['decision']
         exact=decision.get('reason') in {'exact_source_description','exact_literal_name'}
         facts=result['observed_facts']
+        # A reviewed lower-fat record for the named food takes precedence over the
+        # generic "X fat <name>" retrieval retry below (which can land on a different
+        # product, e.g. a sour-cream dip). When the reviewed selection is unavailable
+        # or blocked, the retry remains the fallback.
+        lower_fat=None if exact else lower_fat_name(name,original)
+        reviewed_low=None
+        if lower_fat:
+            m_name=decision.get('matched_name') or ''
+            # A qualifier in the matched label only protects the match when the label
+            # names the same food ("Mayonnaise, light, 30% fat" for mayonnaise);
+            # a different product ("Dips, sour-cream based, reduced fat") must not
+            # block the reviewed lower-fat record for the named food.
+            if not (_FAT_WORD_RE.search(m_name) and _label_names_food(m_name,name)):
+                reviewed_low=self._lower_fat_selection(lower_fat,original,region,facts)
+                if reviewed_low:return reviewed_low
         # Retrieval must see a fat qualifier recovered from the source line, too.
         if not exact and facts.get('facets') and not facts.get('occurrence_recovery',{}).get('conflicts'):
             requested,supported=recovered_property_support(facts,result.get('source_facts'))
             fat=facts['facets'].get('fat_level')
-            if fat in {'low','reduced'} and 'fat_level' in requested-supported and not re.search(r'\b(?:low|reduced|light|lite|half)\b',name,re.I):
+            # "X or Y" lines defer facet recovery (AMBIGUOUS), so fall back to the
+            # qualifier stated on the first branch ("nonfat or 1% milk" -> fat_free).
+            fat_stated=fat is None and stated_fat_level(name,original) is not None
+            if fat is None:
+                fat=stated_fat_level(name,original)
+            if fat in {'fat_free','skimmed'} and ('fat_level' in requested-supported or fat_stated) and 'nonfat '+name.casefold() in REVIEWED_SELECTIONS:
+                provider=Catalogue(self)
+                policy=SourceNutrientPolicy(provider,self.annotator,self.records,self.profiles,self.foodex,native_values)
+                policy.annotations=self.annotations;policy.cache=self.source_cache
+                reviewed=self._reviewed_selection('nonfat '+name.casefold(),original,region,facts,provider,policy)
+                if reviewed:return reviewed
+            if (fat in {'low','reduced'} and ('fat_level' in requested-supported or fat_stated)
+                    and not re.search(r'\b(?:low|reduced|light|lite|half)\b',name,re.I)
+                    and reviewed_low is None):
+                base_label=result['decision'].get('matched_name') or ''
+                base_already_low=_FAT_WORD_RE.search(base_label) and _label_names_food(base_label,name)
                 retry=self._match(fat+' fat '+name,region,original)
                 source=retry.get('source_facts')
                 _,support=recovered_property_support(facts,source)
-                if (source and requested<=support and retry['calculation']['kind']!='unresolved'
+                if (source and not base_already_low and requested<=support and retry['calculation']['kind']!='unresolved'
                         and not material_scope_conflicts(facts,source['text_annotation'])
                         and missing_metrics(source)<=missing_metrics(result.get('source_facts'))):
                     retry=copy.deepcopy(retry)
@@ -437,8 +500,8 @@ class MatchingEngine:
         inputs=recipe_inputs(ingredient_names,weights,originals,serves=serves)
         if source_bindings is not None:inputs['source_bindings']=copy.deepcopy(source_bindings)
         if quantity_evidence is not None:
-            inputs['quantities']=[resolve_quantity(n,w,o,e,serves=serves) for n,w,o,e in
-                zip(ingredient_names,weights,originals,quantity_evidence,strict=True)]
+            inputs['quantities']=apply_frying_oil_absorption(ingredient_names,originals,[resolve_quantity(n,w,o,e,serves=serves) for n,w,o,e in
+                zip(ingredient_names,weights,originals,quantity_evidence,strict=True)])
             inputs['quantity_input_hash']=store.digest([QUANTITY_VERSION,ingredient_names,weights,
                 originals,inputs['quantities']])
         details=[];contributions=[]

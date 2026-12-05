@@ -551,6 +551,10 @@ _VOLUME_UNIT_ML = {
     "quarts": 946.352946,
     "qt": 946.352946,
     "qts": 946.352946,
+    "gallon": 3785.411784,
+    "gallons": 3785.411784,
+    "gal": 3785.411784,
+    "gals": 3785.411784,
     "teaspoon": 5.0,
     "teaspoons": 5.0,
     "tsp": 5.0,
@@ -971,6 +975,7 @@ _REVIEWED_CUP_GRAMS = (
     (re.compile(r"\b(?:wholemeal|whole[- ]?wheat|whole grain)\b.*\bflour\b|\bflour\b.*\bwhole"), 120.0, "whole-grain flour (USDA)"),
     (re.compile(r"\b(?:biscuit|baking|bread|pancake)\s+mix\b"), 125.0, "flour-based mix (convention: white flour)"),
     (re.compile(r"\bwheat[- ]?germ\b"), 115.0, "wheat germ (USDA)"),
+    (re.compile(r"\boat cereal\b"), 30.0, "ready-to-eat oat cereal (convention)"),  # not rolled oats
     (re.compile(r"\b(?:rolled|porridge|jumbo|old[- ]fashioned)?\s*oats?\b|\boatmeal\b"), 81.0, "rolled oats (USDA regular, dry)"),
     (re.compile(r"\btomato\s+(?:paste|pur[eé]e)\b|\bsun[- ]?dried tomato paste\b"), 262.0, "tomato paste (USDA canned)"),
     (re.compile(r"\bchia\b"), 192.0, "chia seeds (convention: 12 g/tbsp)"),
@@ -1649,7 +1654,11 @@ def _liquid_density_for_name(
         return 1.10, "tahini"
     if "pesto" in name_tokens:
         return 1.00, "pesto"
-    if name_tokens & {"ketchup", "harissa", "mayonnaise", "vegannaise"}:
+    if combined.endswith("buttermilk"):  # not "buttermilk pancake mix"
+        return 1.03, "buttermilk"
+    if name_tokens & {"mayonnaise", "vegannaise"}:
+        return 220.0 / 240.0, "mayonnaise (USDA SR cup)"
+    if name_tokens & {"ketchup", "harissa"}:
         return 1.10, "thick condiment"
     if "kecap" in name_tokens and "manis" in name_tokens:
         return 1.20, "kecap manis"
@@ -2048,6 +2057,18 @@ def _common_unit_reference_grams(
         return 2.0, "tea bag"
     if unit_norm == "cake" and "yeast" in tokens:
         return 18.0, "compressed yeast cake"
+    # Aerated foods: the liquid cream density would nearly double them.
+    if unit_norm in _VOLUME_UNIT_ML and re.search(r"\bice[- ]?creams?\b(?!\s+(?:sauce|topping|salt|syrup))", name_norm):
+        return 132.0 * _VOLUME_UNIT_ML[unit_norm] / 240.0, "ice cream volume (USDA SR vanilla)"
+    if unit_norm in _VOLUME_UNIT_ML and re.search(
+        r"\bwhipped cream\b(?!\s*(?:cheese|vodka|frosting|icing))|^cream, whipped\b.*(?:topping|pressuri[sz]ed)", str(name).casefold()
+    ):
+        # "whipped" alone is hand-whipped heavy cream; a can or topping is lighter.
+        cup = 60.0 if re.search(r"pressuri[sz]ed|topping|aerosol|spray", str(name).casefold()) else 120.0
+        return cup * _VOLUME_UNIT_ML[unit_norm] / 240.0, "whipped cream volume (USDA SR)"
+    # SR files the cup weight under "dried", which the name step no longer adds. Spoons keep their reference.
+    if unit_norm in {"cup", "cups", "ml"} and re.fullmatch(r"(?:toasted |raw )?pine ?nuts?", name_norm):
+        return 135.0 * _VOLUME_UNIT_ML[unit_norm] / 240.0, "pine nut volume (USDA SR)"
     if unit_norm == "cup" and "ice" in tokens and "water" not in tokens:
         return 140.0, "ice cubes cup"
     if unit_norm in {"whole", "piece"} and "cube" in tokens and "ice" in tokens:
@@ -2454,7 +2475,7 @@ def _common_unit_reference_grams(
     if (
         unit_norm == "cup"
         and "vegetable" in tokens
-        and not tokens & {"stock", "broth", "bouillon"}
+        and not tokens & {"stock", "broth", "bouillon", "oil", "juice", "shortening"}
     ):
         if "leafy" in tokens:
             return 40.0, "loose leafy vegetables cup"
@@ -2524,7 +2545,7 @@ def _common_unit_reference_grams(
         unit_norm == "cup"
         and "salad" in tokens
         and not tokens & _PREPARED_SALAD_TOKENS
-        and not {"dressing", "sauce"} & tokens
+        and not {"dressing", "sauce", "oil"} & tokens
     ):
         # One cup of loose mixed salad leaves is roughly 30--50 g. Without a
         # specific reference, vector lookup latched onto the word "dressing"
@@ -2821,6 +2842,18 @@ def _reference_weight_fallback(
                     },
                     "reviewed_cup_density_fallback",
                 )
+
+    # Nothing linked fits: a survey food with exactly this name is better than no weight.
+    if unit_norm in _VOLUME_UNIT_ML:
+        survey = find_weight_match_by_name(name=name, unit="cup", allow_unlinked=True)
+        if survey and not survey.get("usda_id") and survey["food_name"].strip().casefold() == str(name).strip().casefold():
+            grams_per_unit = float(survey["portion"]["grams_per_unit"]) * _VOLUME_UNIT_ML[unit_norm] / 240.0
+            return (
+                qty_value * grams_per_unit,
+                {"portion_desc": f"{unit_norm} (survey food cup)", "grams_per_unit": grams_per_unit,
+                 "source_food_name": survey["food_name"], "source": "usda_survey_cup"},
+                "usda_cup_density_fallback",
+            )
 
     if REVIEWED_TABLES_ENABLED and unit_norm in _GENERIC_SPOON_GRAMS:
         return (

@@ -15,7 +15,7 @@ from recipe_wrangler.utils.food_identity import compare_identities
 from recipe_wrangler.matching.facet_vocabulary import FacetVocabulary
 from recipe_wrangler.matching.normalization import normalized_value, LIGHT_MEANS_FAT
 from recipe_wrangler.matching.reranking import rerank, ranking_details, ranking_key, VERSION as RERANK_VERSION
-from recipe_wrangler.matching.product_identity import attach_product_identity
+from recipe_wrangler.matching.product_identity import CARBONATED_BEVERAGE_PREFIX, attach_product_identity
 
 
 POLICY_VERSION = 'hybrid_compatibility_v9_catalogue_names_development'
@@ -121,6 +121,8 @@ class HybridAnnotator:
             result['unresolved'] = [u for u in result['unresolved']
                                     if not (match.start() <= u['start'] and u['end'] <= match.end())]
 
+        if prefix := CARBONATED_BEVERAGE_PREFIX.match(prepared):
+            assert_value('qualifiers.carbonation', 'carbonated', prefix, 'catalogue_beverage_category')
         if family in {'cereal', 'pasta'}:
             for match in re.finditer(r'\b(?:wholemeal|wholegrain|whole[- ]wheat)\b', prepared, re.I):
                 assert_value('grain_refinement', 'wholegrain', match, 'explicit_wholegrain_product')
@@ -310,6 +312,8 @@ def assess_compatibility(query: dict, candidate: dict, *, exact_description: boo
         if left or right:
             contradiction = (field == 'flavours' and left and right and left.isdisjoint(right)) or (
                 field == 'flavour_status' and ('unflavoured' in left and 'flavoured' in right or 'flavoured' in left and 'unflavoured' in right))
+            if field == 'flavours' and qid == 'beverage' and left and not right:
+                contradiction = True
             relation = 'agree' if left == right else 'reject' if contradiction else 'needs_review'
             record('product.' + field, relation, sorted(left), sorted(right))
     for excluded, present in [('excluded_flavours', 'flavours'), ('excluded_ingredients', 'added_ingredients')]:
@@ -330,6 +334,9 @@ def assess_compatibility(query: dict, candidate: dict, *, exact_description: boo
             left, right = left - HANDLING, right - HANDLING
             if 'drained' in left or 'drained' in right or 'rinsed' in left or 'rinsed' in right:
                 left, right = left-{'drained','rinsed'}, right-{'drained','rinsed'}
+            # Owner decision 1 Dec 2026: boiling and steaming leave plant-food composition equivalent.
+            if not any(f.get('family') in {'meat', 'egg', 'milk'} for f in query['foods'] + candidate['foods']):
+                left, right = ({'boiled' if p == 'steamed' else p for p in side} for side in (left, right))
         if not left and not right:
             continue
         relation = 'agree' if left == right else 'needs_review'

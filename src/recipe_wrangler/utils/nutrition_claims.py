@@ -23,6 +23,14 @@ LOW_FAT_PER_100_LIQUID = 1.5
 HIGH_FIBRE_PER_100G = 6.0
 HIGH_FIBRE_PER_100KCAL = 3.0
 HIGH_PROTEIN_ENERGY_FRACTION = 0.20
+# Definitions only: compute_nutrition_claim_tags does not emit low_sugar or low_carb.
+# Low sugars: EU 1924/2006 Annex, same source as low fat and low energy.
+LOW_SUGAR_PER_100_SOLID = 5.0
+LOW_SUGAR_PER_100_LIQUID = 2.5
+# Low carbohydrate: no EU claim. Carbohydrate below this share of energy, from
+# Feinman et al. 2015, Nutrition 31:1-13, Table 1 (doi:10.1016/j.nut.2014.06.011).
+# The source defines a whole diet; applying it to one recipe is our choice.
+LOW_CARB_ENERGY_FRACTION = 0.26
 
 _LIQUID_TITLE_RE = re.compile(
     r"\b(?:smoothie|milkshake|juice|lemonade|mocktail|cocktail|beverage|drink|punch)\b",

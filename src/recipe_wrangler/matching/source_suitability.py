@@ -11,6 +11,11 @@ STATE_SENSITIVE = re.compile(r'\b(beef|pork|lamb|veal|mutton|chicken|turkey|duck
 MEAT = re.compile(r'\b(pork|beef|lamb|veal|chicken|turkey|duck|goose|mutton)\b', re.I)
 
 
+def implied_style(query_text, style):
+    """Sour cream is always cultured, so a label saying so adds no new product."""
+    return style == 'cultured' and bool(re.search(r'\bsour(?:ed)? cream\b', query_text or '', re.I))
+
+
 def material_scope_conflicts(query: dict, candidate: dict) -> list[str]:
     """Reject unsupported material refinements and explicit state conflicts.
 
@@ -61,7 +66,7 @@ def material_scope_conflicts(query: dict, candidate: dict) -> list[str]:
         if re.search(r'\bspoon dumplings?\b',label,re.I):return 'spoon_dumpling'
         return annotation.get('qualifiers',{}).get('product_style')
     style=surface_style(candidate)
-    if style and style!=surface_style(query):
+    if style and style!=surface_style(query) and not implied_style(query.get('input_text',''),style):
         conflicts.append('product.unsupported_subtype')
     def variety(annotation):
         label=annotation.get('input_text','')

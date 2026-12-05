@@ -19,6 +19,7 @@ from recipe_wrangler.matching.facet_vocabulary import FacetVocabulary
 from recipe_wrangler.matching.langual import LangualVocabulary
 from recipe_wrangler.matching.foodex2 import FoodEx2Catalogue
 from recipe_wrangler.matching.candidate_gate import CompatibilityGatedCatalogue
+from recipe_wrangler.matching.product_identity import flavoured_beverage_name
 from recipe_wrangler.matching.occurrence_facts import recover_occurrence_facts,occurrence_key,source_description_name,stated_fat_level,stated_oil_example
 from recipe_wrangler.matching.nutrition_policy import SourceNutrientPolicy,calculation_decision
 from recipe_wrangler.matching.source_suitability import replacement_reason,choose_supported_occurrence_candidate,recovered_property_support,material_scope_conflicts
@@ -75,6 +76,9 @@ def alias_index(rows):
         region:r.get(region+'_food_id') for region in ['irish','hungarian','slovenian']}}
         for r in rows if r.get('alias') and r.get('eu_food_id')}
 
+
+_PLAIN_CHOCOLATE_CHIPS_RE = re.compile(
+    r"(?:real\s+|mini\s+)?(?:semisweet\s+)?chocolate\s+(?:baking\s+)?(?:chips|morsels)", re.IGNORECASE)
 
 class Catalogue:
     def __init__(self, resources, *, legacy=False):
@@ -274,6 +278,9 @@ class MatchingEngine:
     def resolve(self,name,region,original=''):
         original = without_suggestion(original)
         result = self._resolve(name,region,original)
+        # Tables without a "chips" record file them as semisweet chocolate; only a miss is retried.
+        if result['decision'].get('match') is None and _PLAIN_CHOCOLATE_CHIPS_RE.fullmatch(nm.same_food_name(name).strip()):
+            result = self._resolve('semisweet chocolate',region,original)
         current = result.get('source_facts')
         if not current or not missing_metrics(current) or not hasattr(self, 'rows'):
             return result
@@ -405,7 +412,11 @@ class MatchingEngine:
         with nm.matching_backend(legacy,self.alias_index):previous=nm.best_nutrition_match(name,region,identity_name=name)
         with nm.matching_backend(provider,self.alias_index):expanded=nm.best_nutrition_match(name,region,identity_name=name)
         gate.begin_input(name,facts)
-        with nm.matching_backend(gate,self.alias_index):decision=nm.best_nutrition_match(name,region,identity_name=name)
+        flavour_name=flavoured_beverage_name(facts)
+        matching_name=flavour_name or name
+        with nm.matching_backend(gate,self.alias_index):decision=nm.best_nutrition_match(matching_name,region,identity_name=matching_name)
+        if decision.get('match') and gate.unstated_fallback(decision['match'].get('metadata',{}).get('food_name') or decision['match'].get('document') or ''):
+            decision={**decision,'match':None,'confidence':'none','reason':'vetoed_same_identity_unstated_state','matched_name':None}
         if decision.get('reason') == 'alias' and decision.get('match'):
             alias_facts=policy.source(COLLECTIONS[decision['source_key']],decision['match'])
             requested,supported=recovered_property_support(gate.semantic_input(),alias_facts)

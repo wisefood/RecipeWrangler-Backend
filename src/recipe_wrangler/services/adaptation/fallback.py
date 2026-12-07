@@ -1,14 +1,16 @@
-"""User budget and time limits, and the fallback when there is no substitution: similar recipes that do better on the mode's goal."""
+"""The user's same-cost and similar-time options, and the fallback when there is no substitution: similar recipes that do better on the mode's goal."""
 from __future__ import annotations
 
 import re
 
+from recipe_wrangler.pricing.cost_calculator import calculate_recipe_cost_profile
+from recipe_wrangler.pricing.recipe_cost_categories import load_recipe_cost_calibration
 from recipe_wrangler.tools import es_recipe_search as es
 
 from .combined import MIN_CO2_CUT, MIN_POINTS
 from .dish_type import dish_type, same_type
 
-COST_LEVELS = ('low', 'medium', 'high')
+
 # words that say nothing about which dish it is
 FILLER = frozenset('a an and the with of in on for to or from my our style easy quick simple homemade healthy recipe'.split())
 
@@ -25,18 +27,56 @@ def _search(body):
 
 def recipe_doc(recipe_id):
     hits = _search({'size': 1, 'query': {'term': {'recipe_id': recipe_id}},
-                    '_source': ['title', 'course_types', 'duration', 'cost_category', 'sust_per_serving', 'nutri_points_*']})
+                    '_source': ['title', 'course_types', 'duration', 'cost_category', 'sust_per_serving', 'serves', 'nutri_points_*']})
     return hits[0]['_source'] if hits else None
 
 
-def over_limits(doc, max_minutes, max_cost):
-    """The user's limits the recipe itself breaks. An unknown value breaks nothing."""
-    over = []
-    if max_minutes and (doc.get('duration') or 0) > max_minutes:
-        over.append('time')
-    if max_cost and doc.get('cost_category') in COST_LEVELS[COST_LEVELS.index(max_cost) + 1:]:
-        over.append('cost')
-    return over
+def time_range(minutes):
+    """"Similar time": within a quarter of the original, at least 10 minutes either way."""
+    margin = max(10, round(minutes * 0.25))
+    return {'gte': max(1, minutes - margin), 'lte': minutes + margin}
+
+
+def swap_cost_check(recipe_id, row):
+    """'same', 'changed' or 'unknown': the cost category of the recipe's priced lines before and after the swap, in the row's region."""
+    lines, serves = _profile_lines(recipe_id, row['region'])
+    changes = row.get('swap') or []
+    changes = [changes] if isinstance(changes, dict) else changes
+    after = {line['position']: dict(line) for line in lines}
+    swapped, matched = [], False  # lines that got another food: only these need a price on both sides
+    for change in changes:
+        positions = change.get('position')
+        positions = positions if isinstance(positions, list) else [positions]
+        weights = change.get('weight_after_g')
+        weights = weights if isinstance(weights, list) else [weights] * len(positions)
+        label = change.get('candidate_label') or change.get('record_label')
+        for position, weight in zip(positions, weights):
+            if position not in after:
+                return 'unknown'
+            if label:
+                after[position] = {'position': position, 'name': label, 'weight_g': after[position].get('weight_g')}
+            if weight is not None:
+                after[position]['weight_g'] = weight
+            matched = True
+            if label:
+                swapped.append(position)
+    if not matched or not serves:
+        return 'unknown'
+    calibration = load_recipe_cost_calibration(row['region'])
+    old, new = (calculate_recipe_cost_profile(items, serves, row['region'], calibration=calibration)
+                for items in (lines, list(after.values())))
+    priced = [{r['position'] for r in p['ingredients'] if r['cost_status'] == 'costed'} for p in (old, new)]
+    index = {line['position']: i for i, line in enumerate(lines)}  # the calculator numbers lines by order
+    categories = old.get('recipe_cost_category'), new.get('recipe_cost_category')
+    if None in categories or any(index[t] not in priced[0] or index[t] not in priced[1] for t in swapped):
+        return 'unknown'
+    return 'same' if categories[0] == categories[1] else 'changed'
+
+
+def _profile_lines(recipe_id, region):
+    from .service import _load_profile
+    profile = _load_profile(recipe_id, region)
+    return profile['nutrition_profiling_details'], (recipe_doc(recipe_id) or {}).get('serves')
 
 
 def _same_dish(doc, candidates):
@@ -49,8 +89,9 @@ def _same_dish(doc, candidates):
     return list(unique.values())
 
 
-def similar_recipes(recipe_id, doc, mode, region, allergens=(), diet=None, max_minutes=None, max_cost=None, limit=3):
-    """Same kind of dish (title words, else course), most similar title first, better on the mode's goal, within the limits. Recipes of known cost come first; unknown cost only if none."""
+def similar_recipes(recipe_id, doc, mode, region, allergens=(), diet=None, same_cost=False, similar_time=False, limit=3):
+    """Same kind of dish (title words, else course), most similar title first, better on the mode's goal. `same_cost` keeps the original's cost category (recipes of unknown cost only if none has it);
+    `similar_time` keeps its duration range. An option the original has no value for cannot be applied."""
     region = es._resolve_region(region)
     field = f'nutri_points_{region}' if mode == 'nutrition' else 'sust_per_serving'
     value = doc.get(field)
@@ -60,16 +101,18 @@ def similar_recipes(recipe_id, doc, mode, region, allergens=(), diet=None, max_m
     better = {'lte': value - MIN_POINTS if mode == 'nutrition' else value * (1 - MIN_CO2_CUT)}
     body = es.build_es_query(es.RecipeSearchConstraints(
         exclude_allergens=list(allergens), diet_tags=[diet] if diet else [],
-        max_duration_minutes=max_minutes, region=region, limit=100))
+        region=region, limit=100))
     query = body['query']['bool']
     query['must'].append({'match': {'title': {'query': words}}})
     body['sort'] = ['_score', {'id': 'asc'}]
     query['filter'].append({'range': {field: better}})
     query['must_not'].append({'term': {'recipe_id': recipe_id}})
     body['_source'] = ['recipe_id', 'title', 'course_types', 'duration', 'cost_category', 'sust_per_serving', f'nutri_score_{region}', field]
+    if similar_time and doc.get('duration'):
+        query['filter'].append({'range': {'duration': time_range(doc['duration'])}})
     cost_passes = [None]
-    if max_cost:
-        cost_passes = [{'terms': {'cost_category': list(COST_LEVELS[:COST_LEVELS.index(max_cost) + 1])}},
+    if same_cost and doc.get('cost_category'):
+        cost_passes = [{'term': {'cost_category': doc['cost_category']}},
                        {'bool': {'must_not': {'exists': {'field': 'cost_category'}}}}]
     base = list(query['filter'])
     for cost in cost_passes:

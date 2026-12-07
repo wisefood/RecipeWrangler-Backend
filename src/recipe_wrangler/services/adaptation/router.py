@@ -28,17 +28,17 @@ def stored_adaptation(
     region: Literal["IE", "HU", "SI", "EU"] = Query(..., description="Region of the adaptation."),
     allergens: list[str] = Query([], description="User's allergens; no swap may contain them."),
     diet: Literal["vegan", "vegetarian", "pescatarian"] | None = Query(None, description="User's diet; no swap may break it."),
-    max_minutes: int | None = Query(None, ge=1, description="User's time limit in minutes."),
-    max_cost: Literal["low", "medium", "high"] | None = Query(None, description="User's budget as a cost category."),
+    same_cost: bool = Query(False, description="Keep the original recipe's cost category."),
+    similar_time: bool = Query(False, description="Keep a cooking time similar to the original recipe's."),
     background_tasks: BackgroundTasks = None,
 ) -> dict:
     """The adaptation of a recipe for one mode and region, in the same shape for every mode: the stored row, or the home-region stored row
     marked with that region when this region has none. A recipe with no stored row at all answers `pending` and runs the engine in the
     background — poll again for the result. Restricted requests on a recomputing mode still run the engine; restricted nutrition checks
-    the stored swap. With no usable swap, `alternatives` lists similar recipes that do better on the mode's goal within the limits."""
+    the stored swap. With no usable swap, `alternatives` lists similar recipes that do better on the mode's goal under the same options."""
     from .adaptation_row import adaptation_row
     row = adaptation_row(recipe_id, mode, region, allergens, diet, background=background_tasks.add_task if background_tasks else None,
-                         max_minutes=max_minutes, max_cost=max_cost)
+                         same_cost=same_cost, similar_time=similar_time)
     if row is None:
         raise HTTPException(status_code=404, detail=f"No {mode} adaptation for recipe {recipe_id} in region {region}.")
     return row

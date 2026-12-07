@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import re
 from functools import lru_cache
+from pathlib import Path
 from typing import Any
 
 from recipe_wrangler.utils.consumer_suitability import (
@@ -41,6 +42,7 @@ from recipe_wrangler.utils.foodon_matching import (
 from recipe_wrangler.utils.ingredient_context import contextual_hits, mask_food_lookalikes
 from recipe_wrangler.utils.non_food_ingredients import is_unambiguous_non_food_ingredient
 from recipe_wrangler.utils.neo4j_utils import driver, run_query
+from recipe_wrangler.utils.pipeline_data_pg import load_pipeline_data_or_file
 from recipe_wrangler.utils.nutrition_claims import NUTRITION_CLAIM_TAG_NAMES
 from recipe_wrangler.utils.recipe_status import NEO4J_NOT_DISABLED, STATUS_DISABLED
 
@@ -122,7 +124,11 @@ def replace_recipe_diet_tags(recipe_id: str, diet_tags: list[str]) -> None:
 def _get_foodon_label_index(session) -> dict[str, str]:
     global _foodon_label_index_cache
     if _foodon_label_index_cache is None:
-        _foodon_label_index_cache = fetch_label_index(session)
+        synonyms = load_pipeline_data_or_file(
+            "foodon_synonyms",
+            Path(__file__).resolve().parents[3] / "data/nutrition/matching/vocabularies/foodon_synonyms.json",
+        )
+        _foodon_label_index_cache = fetch_label_index(session, synonyms)
     return _foodon_label_index_cache
 
 _STATUS_BATCH_SIZE = 5000

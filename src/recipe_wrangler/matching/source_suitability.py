@@ -163,6 +163,24 @@ def fat_variant_keeps_food(name: str, label: str) -> bool:
     return bool(food) and set(food)<=set(words(label)) and food[-1] in words(label.split(',')[0])
 
 
+# Words about size, cutting or cooking: they do not change which food it is.
+_SAME_FOOD = set("""baby large small medium fresh flaked slivered chopped sliced diced shredded mashed peeled whole raw cooked
+boiled steamed roasted grilled baked fried toasted poached braised microwave microwaved water salt no added unsalted
+average food plain in by with without skin flesh and or fillet steak cube strip frozen""".split())
+
+
+def cooked_variant_keeps_food(name: str, label: str) -> bool:
+    """The label names every food word of the name and opens with no other food: not eggs -> egg white."""
+    stem=lambda word:word[:-2] if word.endswith('oes') else word[:-1] if word.endswith('s') else word
+    words=lambda text:{stem(w) for w in re.findall(r'[a-z]+',text.casefold())}
+    ignore={stem(w) for w in _SAME_FOOD}
+    food=words(name)-ignore
+    # Nor may it add a cut the name does not state: not chicken -> chicken breast.
+    cuts={'breast','thigh','wing','drumstick','leg','loin','shoulder','rib','belly','neck','liver','skin'}
+    added=words(re.sub(r'\b(?:without|no) skin\b|\bflesh and skin\b',' ',label,flags=re.I))&cuts-words(name)
+    return not added and food<=words(label) and words(re.split(r'[,/(]',label)[0])-ignore<=food
+
+
 def choose_supported_occurrence_candidate(query: dict, current: dict | None, checked: list[dict], source_policy) -> dict | None:
     """Prefer complete support over an unknown-property proxy in the checked pool.
 
@@ -225,7 +243,18 @@ def choose_supported_occurrence_candidate(query: dict, current: dict | None, che
 
 
 def unsupported_specialist_part(query: str, label: str) -> bool:
-    """Generic meat must not silently become an organ or specialist part."""
+    """Generic meat must not silently become an organ or specialist part, or a plant named after the animal."""
+    plant = re.compile(r"\blamb(?:'s|s'|s)[ -]?(?:quarters|lettuce)\b", re.I)
+    if plant.search(label):
+        return not plant.search(query)
+    if plant.search(query) and MEAT.search(label):
+        return True
+    egg_part = re.search(r'^eggs?\b[^()]*?\b(white|yolk)s?\b', label, re.I)
+    if egg_part and re.search(r'\beggs?\b', query, re.I) and not re.search(r'noodle|pasta|white|yolk', query, re.I):
+        return True
+    if (re.search(r'\w\s+soup\b', re.split(r'[,(]', label)[0], re.I)
+            and not re.search(r'soup|broth|stock|bouillon|chowder|cream of|bisque', query, re.I)):
+        return True
     return bool(MEAT.search(query) and MEAT.search(label) and
                 {m.group().lower() for m in SPECIAL_PARTS.finditer(label)} -
                 {m.group().lower() for m in SPECIAL_PARTS.finditer(query)})
@@ -264,3 +293,26 @@ def replacement_reason(query: str, previous: dict, proposed: dict, *, observed_f
         if b < a:
             return 'less_complete_equivalent_record'
     return None
+
+
+_NAME_PERCENT=re.compile(r'(\d+(?:\.\d+)?)\s*%(?!\s*(?:less|lean|cocoa|cacao))',re.I)
+_LABEL_PERCENT=re.compile(r'(\d+(?:\.\d+)?)\s*%\s*(?:milk)?fat|\b(?:milk)?fat\s*:?\s*(\d+(?:\.\d+)?)\s*%',re.I)
+
+
+def fat_percent_record(name: str, current: str, rows: list[dict]) -> dict | None:
+    """The record of the same food at the fat percentage the name states ("2% milk")."""
+    stated=_NAME_PERCENT.search(name)
+    # "25% reduced fat" is a cut in fat, not a content of 25%.
+    if not stated or re.search(r'\d{2}\s*%\s*(?:reduced|lower)',name,re.I):
+        return None
+    level=float(stated.group(1))
+    # Several tables write decimals with a comma: "1,2 % fat" is not 2%.
+    states=lambda label:any(float(a or b)==level for a,b in _LABEL_PERCENT.findall(re.sub(r'(?<=\d),(?=\d)','.',label)))
+    food=' '.join(w for w in re.findall(r'[a-z]+',name.casefold()) if w not in {'fat','milkfat','low','lowfat','reduced','fluid'})
+    # A leading form word names no other food: "fluid milk", "lowfat milk".
+    same_food=lambda label:cooked_variant_keeps_food(food,re.sub(r'^(?:(?:fluid|lowfat)\s+)+','',label,flags=re.I))
+    if states(current) and same_food(current):
+        return None
+    same=[row for row in rows if states(row['annotation']['label']) and same_food(row['annotation']['label'])]
+    # The plainest label: the fewest words beyond the food itself.
+    return min(same,key=lambda row:(len(row['annotation']['label'].split()),row['annotation']['label']),default=None)

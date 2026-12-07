@@ -357,8 +357,9 @@ class ContextualParser:
             for value, pattern in _PRESERVATION.items():
                 for match in re.finditer(pattern, text, re.I):
                     add('preservation_methods', value, match)
-            for match in re.finditer(r'\b(?:raw|uncooked|cooked)\b', text, re.I):
-                add('preparation_state', 'raw' if match.group().casefold() != 'cooked' else 'cooked', match)
+            for match in re.finditer(r'\b(?:raw|uncooked|cooked|barbecued|rotisserie'
+                                     r'(?!(?:\s+chicken)?\s+(?:seasoning|seasoned|spice|sauce|rub|marinade|flavou?r)))\b', text, re.I):
+                add('preparation_state', 'raw' if match.group().casefold() in {'raw', 'uncooked'} else 'cooked', match)
             if family == 'meat' or animal_head_source(head) is not None:
                 for match in re.finditer(r'\b(?:extra[- ]lean|lean and fat|lean)\b', text, re.I):
                     add('meat_fat_description', match.group().casefold(), match)

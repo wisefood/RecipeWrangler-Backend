@@ -22,7 +22,7 @@ from recipe_wrangler.matching.candidate_gate import CompatibilityGatedCatalogue
 from recipe_wrangler.matching.product_identity import flavoured_beverage_name
 from recipe_wrangler.matching.occurrence_facts import recover_occurrence_facts,occurrence_key,source_description_name,stated_fat_level,stated_oil_example
 from recipe_wrangler.matching.nutrition_policy import SourceNutrientPolicy,calculation_decision
-from recipe_wrangler.matching.source_suitability import replacement_reason,choose_supported_occurrence_candidate,recovered_property_support,material_scope_conflicts
+from recipe_wrangler.matching.source_suitability import fat_percent_record, replacement_reason,choose_supported_occurrence_candidate,recovered_property_support,material_scope_conflicts,cooked_variant_keeps_food
 from recipe_wrangler.matching.quantities import recipe_inputs,resolve_quantity,QUANTITY_VERSION,per_person_weight,adjusted_weight,effective_quantity,apply_frying_oil_absorption
 from recipe_wrangler.matching.reviewed_aliases import BLOCKED_RECORDS,REVIEWED_ALIASES,APPROXIMATE_NAMES,RECORD_FILLS,REVIEWED_SELECTIONS,lower_fat_name,low_salt_name,preferred_name,stated_state_name,reviewed_record_compatible
 from recipe_wrangler.matching.completeness_repair import eligible_record, choose_complete_record, label_key
@@ -282,6 +282,18 @@ class MatchingEngine:
         if result['decision'].get('match') is None and _PLAIN_CHOCOLATE_CHIPS_RE.fullmatch(nm.same_food_name(name).strip()):
             result = self._resolve('semisweet chocolate',region,original)
         current = result.get('source_facts')
+        if current and '%' in name and hasattr(self, 'rows'):
+            for source in dict.fromkeys([region, 'eu']):
+                row = fat_percent_record(name, current['label'], [row for row in self.rows
+                    if row['collection'] == COLLECTIONS[source] and row['candidate_id'] not in BLOCKED_RECORDS
+                    and eligible_record(row['annotation'])])
+                # As for a stated literal record: it may not lose a nutrient the match supplies.
+                if row and missing_metrics(row['annotation']) <= missing_metrics(current):
+                    facts = copy.deepcopy(row['annotation'])
+                    return {**result, 'source_facts':facts,
+                        'calculation':calculation_decision(result['observed_facts'],row['candidate'],facts,selected=True),
+                        'decision':{'match':copy.deepcopy(row['candidate']), 'source_key':facts['source_key'],
+                            'confidence':'strong', 'matched_name':facts['label'], 'reason':'stated_fat_percent'}}
         if not current or not missing_metrics(current) or not hasattr(self, 'rows'):
             return result
         key = label_key(current['label'])
@@ -448,7 +460,7 @@ class MatchingEngine:
         # The abstention reads only the name; a state stated in the source line ("400g can chickpeas") resolves it.
         # The same holds when the gate admitted the stated-state record ("Thyme, dried") but the name-only
         # matcher rejected it as an unrequested form.
-        if decision.get('reason') in {'ambiguous_preparation_state','top_candidate_incompatible'}:
+        if decision.get('reason') in {'ambiguous_preparation_state','top_candidate_incompatible','vetoed_same_identity_unstated_state'}:
             # Drained/rinsed pulses are canned or cooked; "drained" alone retrieves the dried record.
             facets=facts['facets'];kept=facets['preservation_methods']
             # A stated can/tin outranks "dried", which the parser also reads from "patted dry".
@@ -456,7 +468,12 @@ class MatchingEngine:
             stated=('canned' if 'canned' in kept or container else 'dried' if 'dried' in kept else
                 facets['preparation_state'] or ('canned' if facets['drainage_status'] else None))
             # A name with no food ('400g can no-added-salt') must not become any canned product.
-            if stated and stated not in name.split() and facts.get('main_ingredient'):return self.resolve(stated+' '+name,region,original)
+            if stated and stated not in name.split() and facts.get('main_ingredient'):
+                retried=self.resolve(stated+' '+name,region,original)
+                # After a refusal on state, only the same food may replace "no match": not eggs -> egg white.
+                found=retried['decision'].get('matched_name')
+                if decision['reason']!='vetoed_same_identity_unstated_state' or (found and cooked_variant_keeps_food(name,found)):
+                    return retried
         # The stated literal record wins only if it is missing no nutrient the normal match supplies.
         if literal and missing_metrics(literal[2])<=missing_metrics(source_facts):
             return exact(*literal,'exact_literal_name')

@@ -84,6 +84,7 @@ _WHOLE_WHEAT_RE = re.compile(r"\bwhole\s+wheat\b", re.IGNORECASE)
 # compatibility gate and every identity check see the catalogue word, not only retrieval.
 _SAME_FOOD_NAMES = [(re.compile(pattern, re.IGNORECASE), replacement) for pattern, replacement in [
     (r"\bwhole\s+wheat\b", "wholemeal"),
+    (r"\bgranulated\s+(?:white\s+)?sugar\b", "sugar"),
     (r"\bsemi[- ]sweet\b", "semisweet"),
     (r"\bnon[- ]fat\b", "nonfat"),
     # Chips and morsels are a shape of chocolate; anchored so "chocolate chip cookies" is untouched.

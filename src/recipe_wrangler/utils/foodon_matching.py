@@ -208,19 +208,31 @@ def normalize_foodon_label(name: str) -> str:
     return n
 
 
-def fetch_label_index(session) -> dict[str, str]:
-    """Index unambiguous food-concept labels in the FOODON namespace."""
+def fetch_label_index(session, extra: dict | None = None) -> dict[str, str]:
+    """Index unambiguous food-concept labels in the FOODON namespace.
+
+    ``extra`` is the ``foodon_synonyms`` entry: synonyms per class id and the
+    obsolete ids. A label always wins over a synonym; shared synonyms are dropped.
+    """
     rows = session.run(
         "MATCH (f:FoodOnClass) WHERE f.label IS NOT NULL AND f.foodon_id STARTS WITH 'FOODON_' "
         "RETURN f.foodon_id AS id, f.label AS label"
     )
     index: dict[str, str] = {}
     priority: dict[str, int] = {}
+    extra = extra or {}
+    obsolete = set(extra.get("obsolete", ()))
+    live: set[str] = set()
+    label_keys: set[str] = set()
     for r in rows:
+        if r["id"] in obsolete:
+            continue
+        live.add(r["id"])
         label = r["label"].strip()
         # FoodOn's generic concept suffix adds no ingredient or preparation.
         core = re.sub(r"\s+food product$", "", label, flags=re.I)
         key = normalize_foodon_label(core)
+        label_keys.add(key)
         # Parenthetical food identities must not become a different exact key.
         unqualified = _unqualified_label(core)
         if not _identity_supported(core, unqualified):
@@ -232,6 +244,15 @@ def fetch_label_index(session) -> dict[str, str]:
         elif score == priority[key] and index.get(key) != r["id"]:
             # A literal label beats normalized variants; tied IDs stay unresolved.
             index.pop(key, None)
+    owners: dict[str, set[str]] = {}
+    for foodon_id, synonyms in extra.get("synonyms", {}).items():
+        if foodon_id in live:
+            for synonym in synonyms:
+                if _identity_supported(synonym, _unqualified_label(synonym)):
+                    owners.setdefault(normalize_foodon_label(synonym), set()).add(foodon_id)
+    for key, ids in owners.items():
+        if len(ids) == 1 and key not in label_keys:
+            index[key] = next(iter(ids))
     return index
 
 
@@ -289,6 +310,28 @@ def match_embedding(name: str, *, max_distance: float) -> tuple[str, float] | No
         if not isinstance(label, str) or not _identity_supported(name, label):
             continue
         return candidate_id, float(distance)
+    return None
+
+
+def _label_words(text: str) -> list[str]:
+    text = re.sub(r"\s+food product$", "", text.strip(), flags=re.I)
+    return [normalize_foodon_label(w) for w in re.findall(r"[a-z]+", text.casefold())]
+
+
+def match_same_words(name: str) -> str | None:
+    """A class made of exactly the ingredient's words, bracketed ones included.
+
+    The main word must agree, so "flour tortillas" is not "tortilla flour".
+    """
+    words = _label_words(name)
+    for c in query_vector_collection("foodon_classes", name, 5):
+        metadata = c.get("metadata")
+        label = (metadata.get("label") if isinstance(metadata, dict) else None) or c.get("document")
+        if not str(c["id"]).startswith("FOODON_") or not isinstance(label, str):
+            continue
+        core = _label_words(_unqualified_label(label))
+        if core and words and core[-1] == words[-1] and set(_label_words(label)) == set(words):
+            return str(c["id"])
     return None
 
 
@@ -357,6 +400,9 @@ def match_ingredient_to_foodon(
         return foodon_id, "exact_label", 1.0, False
 
     if reviewed_alias:
+        foodon_id = match_same_words(name)
+        if foodon_id:
+            return foodon_id, "same_words", 1.0, False
         return reviewed_alias
 
     hit = match_embedding(name, max_distance=max_distance)

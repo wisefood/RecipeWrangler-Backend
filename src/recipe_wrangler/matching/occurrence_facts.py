@@ -103,6 +103,19 @@ def recover_occurrence_facts(name: str, original: str, annotate: Callable[[str],
     if not original.strip():
         recovery['deferred_reason'] = 'missing_original_text'
         return result
+    # "Beef, eye of round, ..., raw": the last part states the state, whatever else defers below.
+    if re.search(r',\s*raw\s*$', original, re.I) and not result['facets'].get('preparation_state'):
+        result['facets']['preparation_state'] = 'raw'
+        recovery['recovered'].append({'field': 'preparation_state', 'value': 'raw',
+                                      'evidence': [{'quote': 'raw', 'status': 'stated', 'spans': []}]})
+    # Likewise "..., cooked, ..." as its own part, unless the line also names something raw.
+    stated = re.search(r',\s*(cooked)(?=\s*(?:,|$|\((?![^)]*\braw\b)|and (?:shredded|chopped|diced|sliced)\b))', original, re.I) or (
+        name and re.search(rf'\b(fried|grilled|roasted|boiled|steamed|poached|braised)\s+{re.escape(name)}\b', original, re.I))
+    if (stated and not re.search(r'\b(?:raw|uncooked)\b|\([^)]*,\s*cooked', original, re.I)
+            and not result['facets'].get('preparation_state')):
+        result['facets']['preparation_state'] = 'cooked'
+        recovery['recovered'].append({'field': 'preparation_state', 'value': 'cooked', 'evidence': [{
+            'quote': stated[1], 'status': 'stated', 'spans': [{'start': stated.start(1), 'end': stated.end(1)}]}]})
     selected = selected_source_branch(name, original)
     source_text = selected or original
     if selected:

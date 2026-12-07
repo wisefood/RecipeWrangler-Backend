@@ -131,3 +131,19 @@ def test_new_link_writer_records_identity_policy_version_without_deleting():
     fm.write_link(session, 'ingredient', 'FOODON_concept', method='embedding', confidence=.9)
     assert session.run.call_args.kwargs['version'] == 'foodon-link-v4'
     assert 'DELETE' not in session.run.call_args.args[0]
+
+
+def test_synonyms_fill_gaps_without_overriding_labels_or_guessing():
+    session = Mock(); session.run.return_value = [
+        {'id':'FOODON_filo', 'label':'filo'},
+        {'id':'FOODON_a', 'label':'apple'},
+        {'id':'FOODON_b', 'label':'banana'},
+        {'id':'FOODON_old', 'label':'flax plant'},
+    ]
+    extra = {
+        'synonyms': {'FOODON_filo':['phyllo'], 'FOODON_b':['apple', 'shared'],
+                     'FOODON_a':['shared'], 'FOODON_old':['linseed']},
+        'obsolete': ['FOODON_old'],
+    }
+    assert fm.fetch_label_index(session, extra) == {
+        'filo':'FOODON_filo', 'phyllo':'FOODON_filo', 'apple':'FOODON_a', 'banana':'FOODON_b'}

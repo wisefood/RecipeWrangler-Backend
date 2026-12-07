@@ -1948,15 +1948,29 @@ _NOT_THE_KIND_RE = re.compile(
 _DATABASE_KINDS = {
     "oil": {"olive", "canola", "corn", "sunflower", "safflower", "peanut", "sesame", "soybean", "coconut"},
     "sauce": {"fish", "soy", "worcestershire"},
-    "cheese": {"parmesan", "cheddar", "mozzarella", "feta", "ricotta", "cottage", "swiss", "provolone"},
+    "cheese": {"parmesan", "cheddar", "mozzarella", "feta", "ricotta", "cottage", "swiss", "provolone",
+               "muenster", "gouda", "monterey", "goat", "blue", "cream"},
     "milk": {"buttermilk"},
     "syrups": {"corn", "maple", "malt", "sorghum", "sugar free"},
-    "beans": {"snap", "kidney", "navy", "pinto", "black", "white"},
+    "beans": {"snap", "kidney", "navy", "pinto", "black", "white", "great northern", "baked"},
+    "lettuce": {"red leaf", "green leaf", "iceberg", "romaine"},
+    "cabbage": {"red", "savoy"},
     "noodles": {"egg", "soba"},
     "sugars": {"granulated", "brown", "powdered"},
     "sugar": {"granulated", "brown", "powdered"},
 }
 _CATEGORY_ONLY_HEADS = {"nuts", "seeds", "spices"}  # the category word adds nothing to the kind
+
+
+# The kind sits in the third part, behind a group word: "peppers, sweet, red".
+_GROUPED_KINDS = {
+    ("beans", "snap"): {"green": "green beans", "yellow": "yellow beans"},
+    ("peppers", "sweet"): {color: f"{color} bell pepper" for color in ("green", "red", "yellow")},
+    ("squash", "summer"): {"zucchini": "zucchini"},
+    ("squash", "winter"): {kind: f"{kind} squash" for kind in ("butternut", "acorn", "spaghetti")},
+    ("wheat flour", "white"): {"all-purpose": "all-purpose flour"},
+}
+_RENAMED_KINDS = {("lettuce", "cos or romaine"): "romaine lettuce", ("wheat flour", "whole-grain"): "whole wheat flour"}
 
 
 def _database_kind(head: str, kind: str) -> Optional[str]:
@@ -2014,6 +2028,49 @@ def _with_deciding_words(name: str, parts: List[str]) -> str:
     return " ".join(words)
 
 
+# Whole comma parts that name a different food than the animal alone.
+_MEAT_PARTS = {part: part for part in (
+    "liver", "heart", "kidneys", "brain", "tongue", "tripe", "stomach", "gizzard", "giblets", "feet",
+    "neck", "back", "wing", "thigh", "drumstick")}
+_MEAT_PARTS.update({"separable fat": "fat", "backfat": "fat", "skin only": "skin", "skin from whole": "skin"})
+_FISH_KINDS = {"catfish", "salmon", "shark", "perch", "carp", "eel", "tuna", "cod", "trout", "haddock",
+               "halibut", "mackerel", "herring", "sardine", "tilapia", "pollock", "swordfish"}
+_DRINK_KINDS = {"tea": {"green": "green tea", "herb": "herbal tea", "hibiscus": "hibiscus tea"},
+                "wine": {kind: f"{kind} wine" for kind in ("rose", "light", "dessert")}}
+
+
+def _stated_part_or_type(name: str, parts: List[str]) -> Optional[str]:
+    """The part, species or type a "food, ..., part" line states when the parser kept only the food."""
+    head, rest = parts[0], parts[1:]
+    if head == name and head in ("tortillas", "crackers", "bread", "rolls", "bagels") and "whole wheat" in rest:
+        return f"whole wheat {name}"
+    if head in ("chicken", "turkey", "beef", "pork") and name == head:
+        part = next((_MEAT_PARTS[p] for p in rest if p in _MEAT_PARTS), None)
+        return f"{head} {part}" if part else None
+    if head == name == "bacon" and rest[:1] == ["turkey"]:
+        return "turkey bacon"
+    if head == "fat" and rest and name == rest[0]:
+        return f"{name} fat"
+    if head == "fish" and name == head and rest:
+        return "fish roe" if rest[0] == "roe" else rest[0] if rest[0] in _FISH_KINDS else None
+    if head == "milk" and name in ("milk", "whole milk") and rest[:1] == ["dry"] and len(rest) > 1:
+        return {"nonfat": "skim milk powder", "whole": "whole milk powder"}.get(rest[1])
+    if head == "milk" and name == "milk" and rest[:1] == ["nonfat"]:
+        return "skim milk"
+    if head == name == "sour cream" and rest[:1] in (["fat free"], ["imitation"]):
+        return f"{rest[0]} {name}"
+    if head == name == "yogurt" and rest[:1] == ["frozen"]:
+        return "frozen yogurt"
+    if head in ("beverages", "alcoholic beverage", "alcoholic beverages") and rest[:1] == [name] and len(rest) > 1:
+        return _DRINK_KINDS.get(name, {}).get(rest[1])
+    # Only where the leaves are another food than the plant's name; "basil leaves" is basil.
+    if name in ("sweet potato", "grape") and head == f"{name} leaves":
+        return head
+    if head == "babyfood" and not name.startswith("baby"):
+        return f"baby food {name}"
+    return None
+
+
 def restore_database_name(name: str, line: str) -> Optional[str]:
     """Name with the kind or form a database-style line states, or None when nothing is missing."""
     text = re.sub(r"\([^)]*\)", " ", line or "")
@@ -2027,6 +2084,9 @@ def restore_database_name(name: str, line: str) -> Optional[str]:
         parts = parts[1:]
     if len(parts) < 2:
         return None
+    stated = _stated_part_or_type(name.casefold().strip(), parts)
+    if stated:
+        return stated
     result = name.casefold().strip()
     if spice and result == "dried spices":
         result = "spices"
@@ -2041,6 +2101,13 @@ def restore_database_name(name: str, line: str) -> Optional[str]:
             if grouped and parts[0] == "sweetener":
                 result = f"{kind} syrup"
             result = _database_kind(parts[0], kind) or result
+    # Only listed kinds, so these need no amount: a food list never reads "peppers, sweet, red".
+    if result.rstrip("s") == parts[0].rstrip("s"):
+        grouped_kinds = _GROUPED_KINDS.get(tuple(parts[:2]), {})
+        listed = (grouped_kinds.get(parts[2]) if len(parts) > 2 else None) or _RENAMED_KINDS.get(tuple(parts[:2]))
+        if listed is None and parts[0] in ("oil", "cheese", "beans", "lettuce", "cabbage", "sugar", "sugars"):
+            listed = _database_kind(parts[0], parts[1])
+        result = listed or result
     words = result.split()
     # Form words count only as a whole comma part, and only for the food named before them.
     for position, part in enumerate(parts[1:], 1):

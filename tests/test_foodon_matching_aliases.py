@@ -48,9 +48,30 @@ def test_reviewed_family_aliases_precede_embedding(
         "recipe_wrangler.utils.foodon_matching.match_embedding",
         lambda *_args, **_kwargs: pytest.fail("embedding should not be called"),
     )
+    monkeypatch.setattr(
+        "recipe_wrangler.utils.foodon_matching.query_vector_collection", lambda *_args: []
+    )
 
     result = match_ingredient_to_foodon(name, {})
 
     assert result is not None
     assert result[0] == foodon_id
     assert result[1] == method
+
+
+@pytest.mark.parametrize(
+    ("name", "label", "expected"),
+    [
+        ("ground beef", "beef (ground)", "FOODON_X"),
+        ("cooked rice", "rice (cooked)", "FOODON_X"),
+        ("ground beef", "ground beef (canned)", "FOODON_00001006"),  # unstated form
+        ("flour tortillas", "tortilla flour", "FOODON_00001709"),  # another food
+        ("brown rice", "rice", "FOODON_00001709"),  # drops a word
+    ],
+)
+def test_class_with_the_same_words_beats_a_broad_group(monkeypatch, name, label, expected) -> None:
+    monkeypatch.setattr(
+        "recipe_wrangler.utils.foodon_matching.query_vector_collection",
+        lambda *_args: [{"id": "FOODON_X", "metadata": {"label": label}}],
+    )
+    assert match_ingredient_to_foodon(name, {})[0] == expected

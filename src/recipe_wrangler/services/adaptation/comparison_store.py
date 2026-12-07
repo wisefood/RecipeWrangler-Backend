@@ -164,17 +164,18 @@ def _composition(row: dict) -> ComparisonComposition:
         raise ComparisonLoadError("composition_label_mismatch", blocked=True)
     nutrient_row = row["nutrient_row"]
     native_id = nutrient_row.get("canonical_food_id") if source_key in {"irish", "hungarian"} else nutrient_row.get("id")
-    if native_id is not None and str(native_id) != row["native_id"]:
+    merged = (facts.get("source") or {}).get("merged_from")  # a merged duplicate keeps the absorbed record's nutrient row id
+    if native_id is not None and str(native_id) not in (row["native_id"], merged):
         raise ComparisonLoadError("native_nutrient_identity_mismatch", blocked=True)
     values = native_values(nutrient_row)
     if not _same_values(values, facts.get("values_per_100g") or {}):
         raise ComparisonLoadError("released_nutrient_values_mismatch", blocked=True)
     source = facts["source"]
-    for name in ("source_record", "source_profile"):
+    for name in () if merged else ("source_record", "source_profile"):  # these still describe the record before the merge
         item = row.get(name)
         if item and (item.get("source") != source or item.get("label") != facts["label"]):
             raise ComparisonLoadError("released_source_identity_mismatch", blocked=True)
-    if row.get("source_profile") and not _same_values(values, row["source_profile"].get("values_per_100g") or {}):
+    if not merged and row.get("source_profile") and not _same_values(values, row["source_profile"].get("values_per_100g") or {}):
         raise ComparisonLoadError("native_profile_values_mismatch", blocked=True)
     basis = facts.get("basis") or {}
     if basis.get("unit") != "g" or basis.get("amount") != 100 or basis.get("part") != "edible_portion":
@@ -241,7 +242,7 @@ def _without_rules(value):
     """Rule and parser version labels are not nutrition content; tuples and lists compare equal."""
     if isinstance(value, dict):
         return {k: _without_rules(v) for k, v in value.items()
-                if k not in ("rule", "parser_version") and not (k == "version" and str(v).startswith("scoped_anatomy"))}
+                if k not in ("rule", "parser_version", "merge_rule") and not (k == "version" and str(v).startswith("scoped_anatomy"))}
     if isinstance(value, (list, tuple)):
         return [_without_rules(v) for v in value]
     return value

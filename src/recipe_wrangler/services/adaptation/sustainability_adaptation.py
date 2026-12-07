@@ -184,7 +184,7 @@ def adapt(case, snapshot, recipe, records, item_factor, label_factor, use_table=
             return False
         cands.append(dict(position=item.position, source_line=item.original_text or item.name, from_label=label, to_label=r['label'], route=route,
                           reason=reason, indicative=route.removeprefix('table:') in rules.INDICATIVE, edible_fraction=edible if edible != 1.0 else None, to_dataset=r.get('dataset'), weight_before_g=round(w, 1), weight_after_g=round(w * 0.5 if partial else new_w, 1), partial=partial,
-                          from_cf=cf, to_cf=r['cf'], saved_per_serving=round(saved / serves, 4), saved_share=round(saved / total, 3),
+                          from_cf=cf, to_cf=r['cf'], candidate_id=r.get('candidate_id'), to_values=r.get('v'), saved_per_serving=round(saved / serves, 4), saved_share=round(saved / total, 3),
                           changes_dish_identity=bool(re.search(r'\b' + re.escape((re.findall(r'[a-z]{3,}', label.lower()) or ['~'])[0]), title.lower()))))
         return True
 

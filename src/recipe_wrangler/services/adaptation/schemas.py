@@ -289,7 +289,7 @@ class AdaptationResponse(BaseModel):
 
     model_config = ConfigDict(extra="allow")
     recipe_id: str
-    mode: Literal["nutrition", "sustainability"]
+    mode: Literal["nutrition", "sustainability", "combined"]
     region: Region
     version: str
     status: Literal["adapted", "no_suggestion", "not_scored", "not_suitable_for_user", "pending"]

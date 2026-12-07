@@ -7,7 +7,7 @@ from recipe_wrangler.pricing.cost_calculator import calculate_recipe_cost_profil
 from recipe_wrangler.pricing.recipe_cost_categories import load_recipe_cost_calibration
 from recipe_wrangler.tools import es_recipe_search as es
 
-from .combined import MIN_CO2_CUT, MIN_POINTS
+from .combined import MAX_EXTRA_KCAL, MIN_CO2_CUT, MIN_POINTS
 from .dish_type import dish_type, same_type
 
 
@@ -53,22 +53,29 @@ def swap_cost_check(recipe_id, row):
         for position, weight in zip(positions, weights):
             if position not in after:
                 return 'unknown'
-            if label:
-                after[position] = {'position': position, 'name': label, 'weight_g': after[position].get('weight_g')}
-            if weight is not None:
-                after[position]['weight_g'] = weight
             matched = True
+            key = position
+            if label and (change.get('half') or change.get('half_lentils') or change.get('category') == 'half_wholemeal_flour'):
+                half = (after[position].get('weight_g') or 0) / 2
+                after[position]['weight_g'] = half
+                key = ('new', position)
+                after[key] = {'position': key, 'name': label, 'weight_g': half}
+            else:
+                if label:
+                    after[position] = {'position': position, 'name': label, 'weight_g': after[position].get('weight_g')}
+                if weight is not None:
+                    after[position]['weight_g'] = weight
             if label:
-                swapped.append(position)
+                swapped.append((position, key))
     if not matched or not serves:
         return 'unknown'
     calibration = load_recipe_cost_calibration(row['region'])
     old, new = (calculate_recipe_cost_profile(items, serves, row['region'], calibration=calibration)
                 for items in (lines, list(after.values())))
     priced = [{r['position'] for r in p['ingredients'] if r['cost_status'] == 'costed'} for p in (old, new)]
-    index = {line['position']: i for i, line in enumerate(lines)}  # the calculator numbers lines by order
+    old_at, new_at = ({key: i for i, key in enumerate(keys)} for keys in ([x['position'] for x in lines], after))  # the calculator numbers lines by order
     categories = old.get('recipe_cost_category'), new.get('recipe_cost_category')
-    if None in categories or any(index[t] not in priced[0] or index[t] not in priced[1] for t in swapped):
+    if None in categories or any(old_at[old_key] not in priced[0] or new_at[new_key] not in priced[1] for old_key, new_key in swapped):
         return 'unknown'
     return 'same' if categories[0] == categories[1] else 'changed'
 
@@ -89,25 +96,47 @@ def _same_dish(doc, candidates):
     return list(unique.values())
 
 
+def _calories(recipe_ids, region):
+    """kcal per serving of each recipe's stored profile in this region."""
+    from sqlalchemy import text
+
+    from recipe_wrangler.utils.nutrition_postgres import get_engine
+
+    from .service import _region_to_source
+    sql = text('SELECT recipe_id, total_nutrients_per_serving->>\'energy_kcal\' FROM "nutrients-recipe-profiles" '
+               'WHERE recipe_id = ANY(:ids) AND nutrition_source = :source')
+    with get_engine().connect() as conn:
+        rows = conn.execute(sql, {'ids': list(recipe_ids), 'source': _region_to_source(region)}).all()
+    return {rid: float(kcal) for rid, kcal in rows if kcal is not None}
+
+
+def _within_calories(recipe_id, region, candidates):
+    """The combined pass rule: at most MAX_EXTRA_KCAL more per serving. Unknown calories never pass."""
+    kcal = _calories([recipe_id] + [c['recipe_id'] for c in candidates], region)
+    if recipe_id not in kcal:
+        return []
+    return [c for c in candidates if c['recipe_id'] in kcal and kcal[c['recipe_id']] <= kcal[recipe_id] + MAX_EXTRA_KCAL]
+
+
 def similar_recipes(recipe_id, doc, mode, region, allergens=(), diet=None, same_cost=False, similar_time=False, limit=3):
     """Same kind of dish (title words, else course), most similar title first, better on the mode's goal. `same_cost` keeps the original's cost category (recipes of unknown cost only if none has it);
     `similar_time` keeps its duration range. An option the original has no value for cannot be applied."""
-    region = es._resolve_region(region)
-    field = f'nutri_points_{region}' if mode == 'nutrition' else 'sust_per_serving'
-    value = doc.get(field)
+    region_code, region = region.upper(), es._resolve_region(region)
+    points, co2 = f'nutri_points_{region}', 'sust_per_serving'
+    goals = {'nutrition': (points,), 'sustainability': (co2,), 'combined': (points, co2)}[mode]
     words = dish_words(doc.get('title') or '')
-    if value is None or not words:
+    if not words or any(doc.get(g) is None for g in goals):
         return []
-    better = {'lte': value - MIN_POINTS if mode == 'nutrition' else value * (1 - MIN_CO2_CUT)}
+    better = [{'range': {g: {'lte': doc[g] - MIN_POINTS if g == points else doc[g] * (1 - MIN_CO2_CUT)}}} for g in goals]
     body = es.build_es_query(es.RecipeSearchConstraints(
         exclude_allergens=list(allergens), diet_tags=[diet] if diet else [],
         region=region, limit=100))
     query = body['query']['bool']
     query['must'].append({'match': {'title': {'query': words}}})
     body['sort'] = ['_score', {'id': 'asc'}]
-    query['filter'].append({'range': {field: better}})
+    query['filter'].extend(better)
     query['must_not'].append({'term': {'recipe_id': recipe_id}})
-    body['_source'] = ['recipe_id', 'title', 'course_types', 'duration', 'cost_category', 'sust_per_serving', f'nutri_score_{region}', field]
+    body['_source'] = ['recipe_id', 'title', 'course_types', 'duration', 'cost_category', 'sust_per_serving', f'nutri_score_{region}', *goals]
     if similar_time and doc.get('duration'):
         query['filter'].append({'range': {'duration': time_range(doc['duration'])}})
     cost_passes = [None]
@@ -118,6 +147,8 @@ def similar_recipes(recipe_id, doc, mode, region, allergens=(), diet=None, same_
     for cost in cost_passes:
         query['filter'] = base + ([cost] if cost else [])
         found = _same_dish(doc, [h['_source'] for h in _search(body)])
+        if mode == 'combined':
+            found = _within_calories(recipe_id, region_code, found)
         if found:
             return found[:limit]
     return []

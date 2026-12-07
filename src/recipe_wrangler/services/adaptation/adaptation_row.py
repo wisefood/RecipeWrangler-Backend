@@ -8,6 +8,7 @@ from __future__ import annotations
 import logging
 import threading
 
+from .combined_live import WHY as COMBINED_WHY
 from .nutrition_reasons import WHY as NUTRITION_WHY
 from .sustainability_reasons import WHY as SUSTAINABILITY_WHY
 
@@ -33,11 +34,17 @@ def _sustainability_live(recipe_id, region, allergens, diet):
     return adapt_active_recipe(recipe_id, region, allergens=allergens, diet=diet)
 
 
+def _combined_live(recipe_id, region, allergens, diet):
+    from .combined_live import adapt_active_recipe
+    return adapt_active_recipe(recipe_id, region, allergens=allergens, diet=diet)
+
+
 # live engine, whether a restricted request recomputes instead of checking the stored swap, reason sentences
 # ponytail: nutrition live takes minutes, so restricted nutrition checks the stored swap
 MODES = {
     'nutrition': (_nutrition_live, False, NUTRITION_WHY),
     'sustainability': (_sustainability_live, True, SUSTAINABILITY_WHY),
+    'combined': (_combined_live, True, COMBINED_WHY),
 }
 
 

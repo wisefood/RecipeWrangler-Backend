@@ -19,6 +19,7 @@ NONE = dict(ADAPTED, status="no_suggestion", is_adapted=False, reason_code="no_l
 
 @pytest.fixture(autouse=True)
 def clean_background_runs(monkeypatch):
+    monkeypatch.setattr("recipe_wrangler.services.adaptation.fallback.recipe_doc", lambda _: None)
     monkeypatch.setattr(ar, "_background_runs", {})
 
 
@@ -42,16 +43,9 @@ def test_no_suggestion_row_carries_the_reason_sentence(monkeypatch):
     assert body["is_adapted"] is False and body["reason_code"] == "no_lower_impact_option" and "lower-impact" in body["reason"]
 
 
-def test_cost_runs_its_engine_in_the_background_and_a_recipe_without_profile_is_not_scored(monkeypatch):
-    from fastapi import HTTPException
-    from recipe_wrangler.services.adaptation import service
-    monkeypatch.setattr(repo, "get_adaptation", fake(None))
-    monkeypatch.setattr(repo, "get_any_adaptation", fake_any(None))
-    monkeypatch.setattr(service, "_load_profile", lambda *a: (_ for _ in ()).throw(HTTPException(404)))
-    first = client.get("/api/v1/recipes/nope/adaptations", params={"region": "HU", "mode": "cost"}).json()
-    assert first["status"] == "pending" and first["is_adapted"] is False
-    body = client.get("/api/v1/recipes/nope/adaptations", params={"region": "HU", "mode": "cost"}).json()
-    assert body["status"] == "not_scored" and body["is_adapted"] is False
+def test_cost_and_time_are_no_longer_modes():
+    for mode in ("cost", "time"):
+        assert client.get("/api/v1/recipes/r1/adaptations", params={"region": "IE", "mode": mode}).status_code == 422
 
 
 def test_missing_region_answers_from_the_home_region_row_marked_with_it(monkeypatch):

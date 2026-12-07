@@ -5,14 +5,16 @@ that mode's engine in the background when the caller passes a scheduler and answ
 engine runs inline. Only the engines differ per mode, the request and the row are the same."""
 from __future__ import annotations
 
+import logging
 import threading
 
 from .nutrition_reasons import WHY as NUTRITION_WHY
 from .sustainability_reasons import WHY as SUSTAINABILITY_WHY
-from .cost_reasons import WHY as COST_WHY
-from .time_reasons import WHY as TIME_WHY
+
+logger = logging.getLogger(__name__)
 
 PENDING = 'pending'
+OVER_LIMITS_REASON = 'The recipe itself is over your time or budget limit, so similar recipes within it are listed instead.'
 PENDING_REASON = 'No stored adaptation yet; the live engine is running in the background. Poll this endpoint again.'
 
 # (recipe_id, mode, region, allergens, diet) -> live-engine row, or None while the background run is in flight
@@ -26,18 +28,6 @@ def _nutrition_live(recipe_id, region, allergens, diet):
     return live_row(adapt_active_recipe(recipe_id, _region_to_source(region), allergens=allergens, diet=diet), region)
 
 
-def _cost_live(recipe_id, region, allergens, diet):
-    from .cost_live import adapt_active_recipe
-    from .cost_llm import client
-    return adapt_active_recipe(recipe_id, region, allergens=allergens, diet=diet, llm=client())
-
-
-def _time_live(recipe_id, region, allergens, diet):
-    from .cost_llm import client
-    from .time_live import adapt_active_recipe
-    return adapt_active_recipe(recipe_id, region, allergens=allergens, diet=diet, llm=client('TIME_ADAPT_LLM'))
-
-
 def _sustainability_live(recipe_id, region, allergens, diet):
     from .sustainability_live import adapt_active_recipe
     return adapt_active_recipe(recipe_id, region, allergens=allergens, diet=diet)
@@ -48,8 +38,6 @@ def _sustainability_live(recipe_id, region, allergens, diet):
 MODES = {
     'nutrition': (_nutrition_live, False, NUTRITION_WHY),
     'sustainability': (_sustainability_live, True, SUSTAINABILITY_WHY),
-    'cost': (_cost_live, True, COST_WHY),
-    'time': (_time_live, True, TIME_WHY),
 }
 
 
@@ -74,7 +62,30 @@ def _pending_row(recipe_id, mode, region):
                 provenance={'source': 'live'})
 
 
-def adaptation_row(recipe_id, mode, region, allergens=(), diet=None, background=None):
+def adaptation_row(recipe_id, mode, region, allergens=(), diet=None, background=None, max_minutes=None, max_cost=None):
+    """The adaptation row, held to the user's time and budget limits. Without a usable swap, `alternatives` lists similar recipes."""
+    from . import fallback
+    row = _swap_row(recipe_id, mode, region, allergens, diet, background)
+    if row is None or row['status'] == PENDING or (row['status'] == 'adapted' and not (max_minutes or max_cost)):
+        return row
+    try:
+        doc = fallback.recipe_doc(recipe_id)
+        if doc is None:
+            return row
+        over = fallback.over_limits(doc, max_minutes, max_cost)
+        if over and row['status'] == 'adapted':
+            row = dict(row, status='no_suggestion', is_adapted=False, adapted=None, swap=None, benefit=None,
+                       reason_code='over_user_limits', reason=OVER_LIMITS_REASON, over_limits=over)
+        if row['status'] != 'adapted':
+            row['alternatives'] = fallback.similar_recipes(recipe_id, doc, mode, region, allergens, diet, max_minutes, max_cost)
+    except Exception:  # the search index being down must not lose the swap answer
+        logger.exception('limits or similar recipes unavailable for %s', recipe_id)
+        if max_minutes or max_cost:  # never present a swap as within limits that were not checked
+            row = dict(row, limits_checked=False)
+    return row
+
+
+def _swap_row(recipe_id, mode, region, allergens, diet, background):
     """The adaptation row for one recipe, mode and region, or None when nothing is stored and the mode has no engine.
     `background` is a task scheduler (FastAPI's BackgroundTasks.add_task): with it, a recipe with no stored row answers `pending`
     and the engine runs after the response; without it, the engine runs inline."""

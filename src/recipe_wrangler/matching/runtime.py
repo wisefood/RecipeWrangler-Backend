@@ -20,6 +20,7 @@ from recipe_wrangler.matching.langual import LangualVocabulary
 from recipe_wrangler.matching.foodex2 import FoodEx2Catalogue
 from recipe_wrangler.matching.candidate_gate import CompatibilityGatedCatalogue
 from recipe_wrangler.matching.product_identity import flavoured_beverage_name
+from recipe_wrangler.matching.stated_label import refine
 from recipe_wrangler.matching.occurrence_facts import recover_occurrence_facts,occurrence_key,source_description_name,stated_fat_level,stated_oil_example
 from recipe_wrangler.matching.nutrition_policy import SourceNutrientPolicy,calculation_decision
 from recipe_wrangler.matching.source_suitability import fat_percent_record, replacement_reason,choose_supported_occurrence_candidate,recovered_property_support,material_scope_conflicts,cooked_variant_keeps_food
@@ -79,6 +80,15 @@ def alias_index(rows):
 
 _PLAIN_CHOCOLATE_CHIPS_RE = re.compile(
     r"(?:real\s+|mini\s+)?(?:semisweet\s+)?chocolate\s+(?:baking\s+)?(?:chips|morsels)", re.IGNORECASE)
+
+_LEADING_AMOUNT_RE = re.compile(
+    r"^[\s\d./¼½¾⅓⅔-]+(?:(?:kg|g|ml|l|oz|lb|pound|ounce|cup|teaspoon|tablespoon|tsp|tbsp|pint|quart)s?\b)?\s*", re.IGNORECASE)
+
+
+def stated_description(original):
+    """The source line without its leading amount."""
+    return ' '.join(_LEADING_AMOUNT_RE.sub('', original or '').split())
+
 
 def other_number(name):
     """The name with its last word turned plural or singular; None when that is not safe to guess."""
@@ -444,6 +454,7 @@ class MatchingEngine:
             alias_normalizer=nm.clean_query,source_policy=policy,facet_retrieval=True)
         with nm.matching_backend(legacy,self.alias_index):previous=nm.best_nutrition_match(name,region,identity_name=name)
         with nm.matching_backend(provider,self.alias_index):expanded=nm.best_nutrition_match(name,region,identity_name=name)
+        gate.stated_label=stated_description(original)
         gate.begin_input(name,facts)
         flavour_name=flavoured_beverage_name(facts)
         matching_name=flavour_name or name
@@ -474,6 +485,23 @@ class MatchingEngine:
             match=choice['candidate'];source_facts=choice['source_facts'];source=source_facts['source_key'];retained=False
             decision={**decision,'match':match,'source_key':source,'matched_name':source_facts['label'],
                 'confidence':'strong','reason':'positive_occurrence_support'}
+        # Words the source line states may favour another gate-passing record, or rule the pick out.
+        if original and not retained and decision.get('confidence')!='curated' and decision.get('reason')!='alias':
+            passed={r['label']:r for r in checked if not r['blocked']}
+            blocked={}
+            for row in checked:
+                if row['blocked']:blocked.setdefault(row['label'],set()).update(x['rule_id'] for x in row['blocking_rules'])
+            found=refine(gate.stated_label,name,source_facts['label'] if match else None,list(passed),blocked,gate.annotate)
+            if found and found[0] is None:
+                match=source_facts=None
+                decision={**decision,'match':None,'confidence':'none','reason':found[1],'matched_name':None}
+            elif found and found[0] in passed:
+                row=passed[found[0]]
+                candidate=gate.by_id(row['collection'],row['candidate_id'])
+                if candidate:
+                    match=candidate;source_facts=policy.source(row['collection'],candidate);source=source_facts['source_key']
+                    decision={**decision,'match':match,'source_key':source,'matched_name':source_facts['label'],
+                        'confidence':'strong','reason':found[1]}
         calculation=calculation_decision(gate.input_facts(),match,source_facts,
             selected=bool(match and decision['confidence'] in {'strong','curated'}),retained=retained,
             alias_identity=any(r.get('curated_alias_identity_evidence') for r in checked),selected_input=gate.semantic_input())

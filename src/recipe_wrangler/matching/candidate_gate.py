@@ -11,6 +11,11 @@ from recipe_wrangler.utils.food_identity import compare_identities
 from recipe_wrangler.matching.source_suitability import unsupported_specialist_part, material_scope_conflicts, implied_style
 from recipe_wrangler.matching.ingredient_dictionary import normalize_label
 from recipe_wrangler.matching.anatomy import explicit_anatomy
+from recipe_wrangler.matching.stated_label import label_key
+
+
+LABEL_CORRECTABLE = {'identity.distinct_products', 'identity.different_complete_heads',
+                     'identity.unsupported_candidate_scope', 'product.flavours'}
 
 
 class CompatibilityGatedCatalogue:
@@ -38,6 +43,8 @@ class CompatibilityGatedCatalogue:
             self.annotations[text] = self.annotator.annotate(text)
         self.annotations[text] = explicit_anatomy(self.annotations[text])
         return self.annotations[text]
+
+    stated_label = ''
 
     def begin_input(self, name, observed_facts=None):
         if observed_facts is not None and observed_facts.get('input_text') != name:
@@ -117,6 +124,9 @@ class CompatibilityGatedCatalogue:
         source_check=self.source_policy.check(collection,candidate,query) if self.source_policy else None
         if source_check:
             rules.extend(source_check['blocking_rules'])
+        # A label stated word for word (field order and catalogue notes aside) outweighs an identity-only doubt.
+        if rules and ',' in self.stated_label and label_key(self.stated_label)==label_key(label):
+            rules=[r for r in rules if r['rule_id'] not in LABEL_CORRECTABLE]
         self.audit.append({'input':self.input_name,'collection':collection,'candidate_id':candidate['id'],
             'label':label,'query_identity':query['main_ingredient'],
             'candidate_identity':annotation['main_ingredient'],'blocked':bool(rules),

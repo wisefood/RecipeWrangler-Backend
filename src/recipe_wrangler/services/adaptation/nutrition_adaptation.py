@@ -1354,7 +1354,12 @@ def restrict_stored_row(row, allergens=(), diet=None):
     own = user_restriction_problems(row['original']['lines'], allergens, diet)
     if own:
         return dict(row, status='not_suitable_for_user', is_adapted=False, reason_code='recipe_breaks_user_restriction', offending=own, adapted=None, swap=None, benefit=None)
-    bad = restriction_problems(row['swap'] if isinstance(row['swap'], list) else [row['swap']], row['original']['lines'], allergens, diet)  # sustainability stores one swap as an object
+    shown, adapted = [], row.get('adapted') or {}
+    for i in adapted.get('changed_positions') or []:  # what the user reads is checked too, never only `swap`
+        if i < len(adapted.get('lines') or []):
+            shown.append({'operation': 'SWAP_FOOD', 'candidate_label': adapted['lines'][i]})
+    swap = row['swap'] if isinstance(row['swap'], list) else [row['swap']]  # sustainability stores one swap as an object
+    bad = restriction_problems(swap + shown, row['original']['lines'], allergens, diet)
     if bad:
         return dict(row, status='no_suggestion', is_adapted=False, reason_code='alternatives_add_allergen', offending=bad, adapted=None, swap=None, benefit=None)
     return row

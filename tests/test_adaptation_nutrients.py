@@ -23,3 +23,16 @@ def test_similar_recipes_carry_their_nutrients(monkeypatch):
     monkeypatch.setattr(fallback, '_profile_nutrients', lambda ids, region: {'x': {'energy_kcal': 300}})
     assert fallback._with_nutrients([{'recipe_id': 'x'}, {'recipe_id': 'y'}], 'IE') == [
         {'recipe_id': 'x', 'nutrients_per_serving': {'energy_kcal': 300}}, {'recipe_id': 'y', 'nutrients_per_serving': None}]
+
+
+def test_swap_that_does_not_match_the_text_gives_no_nutrients():
+    assert nutrients.matches_text([{'position': 0}], {'changed_positions': [0]})
+    assert not nutrients.matches_text([{'position': 3}], {'changed_positions': [0, 1]})
+
+
+def test_restrictions_check_the_shown_line_even_when_swap_names_another_food(monkeypatch):
+    from recipe_wrangler.services.adaptation import nutrition_adaptation as na
+    monkeypatch.setattr(na, 'USE_TAGS', False)
+    row = {'status': 'adapted', 'original': {'lines': ['200g rice']}, 'adapted': {'lines': ['200g peanut butter'], 'changed_positions': [0]},
+           'swap': [{'operation': 'SWAP_FOOD', 'candidate_label': 'Rice, brown'}]}
+    assert na.restrict_stored_row(row, allergens=['peanuts'])['reason_code'] == 'alternatives_add_allergen'

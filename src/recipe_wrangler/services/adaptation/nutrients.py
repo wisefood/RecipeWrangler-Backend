@@ -59,6 +59,12 @@ def edits_for(changes, weights, records, region, serves):
     return edits or None
 
 
+def matches_text(changes, adapted):
+    """Whether `swap` changes the same lines as the shown recipe; a row where it does not gets no recalculated nutrients."""
+    positions = {p for c in changes if 'position' in c for p in (c['position'] if isinstance(c['position'], list) else [c['position']])}
+    return not positions or positions == set((adapted or {}).get('changed_positions') or [])
+
+
 def row_nutrients(row):
     """{'nutrients_per_serving': {before, after}, 'nutri_score': {before, after}} for an adapted row, or {} when it cannot be recalculated."""
     from recipe_wrangler.repositories import matching_store as store
@@ -74,6 +80,8 @@ def row_nutrients(row):
     if evaluator is None:
         return {}
     changes = row['swap'] if isinstance(row['swap'], list) else [row['swap']]
+    if row.get('mode') == 'nutrition' and not matches_text(changes, row.get('adapted')):
+        return {}
     weights = {p: d['weight_g'] for p, d in evaluator['details'].items()}
     edits = edits_for(changes, weights, na.release_records(snapshot.release_id), source, snapshot.serves or 1)
     if edits is None or any(values is not None and any(values.get(k) is None for k in na.GUARDED)

@@ -13,10 +13,15 @@ POLICY_VERSION = "agribalyse-3.2-reviewed-name-mapping-v1"
 MIN_SCORED_SHARE = 0.95  # of recipe weight; below this a recipe has no footprint
 
 
-def best_sustainability_match(ing_name: str, weight_g: float = 0.0, region: Optional[str] = None) -> Tuple[Optional[float], Optional[str], str]:
+def best_sustainability_match(ing_name: str, weight_g: float = 0.0, region: Optional[str] = None,
+                              label: str = "", candidate_id: str = "") -> Tuple[Optional[float], Optional[str], str]:
     """(cf_val kg CO2e/kg, matched record, confidence). cf_val is None when no rule covers the ingredient (it then contributes 0 CO2e).
     Confidence: source_reviewed (AGRIBALYSE rule), fallback (CONCITO), estimate (role average), none."""
-    cf, source, record = factor_for(ing_name, weight_g, region)
+    if label or candidate_id:  # the matched food record: the same lookup the sustainability swaps use
+        from recipe_wrangler.services.adaptation.sustainability_live import factor_route
+        cf, source, _, record = factor_route(ing_name, weight_g, region or "eu", label, candidate_id)
+    else:
+        cf, source, record = factor_for(ing_name, weight_g, region)
     if cf is None:
         return None, None, "none"
     return float(cf), record, {"agribalyse": "source_reviewed", "concito": "fallback", "estimate": "estimate"}[source]
@@ -41,6 +46,8 @@ def sustainability_tool_vector(
     serves: Optional[float] = None,
     min_similarity: float = 0.5,
     region: Optional[str] = None,
+    matched_labels: Optional[List[Optional[str]]] = None,
+    candidate_ids: Optional[List[Optional[str]]] = None,
 ) -> Dict:
     """
     Compute recipe carbon footprint (kg CO2e). 
@@ -63,8 +70,9 @@ def sustainability_tool_vector(
             serves_value = None
 
     sources = set()
-    for ing_name, weight_g in zip(ingredient_names, weights):
-        cf_val, matched_name, conf = best_sustainability_match(ing_name, weight_g, region)
+    for index, (ing_name, weight_g) in enumerate(zip(ingredient_names, weights)):
+        label, candidate_id = ((values[index] or "") if values and index < len(values) else "" for values in (matched_labels, candidate_ids))
+        cf_val, matched_name, conf = best_sustainability_match(ing_name, weight_g, region, label, candidate_id)
         source = {"source_reviewed": "agribalyse", "fallback": "concito", "estimate": "estimate"}.get(conf)
         sources.add(source)
         provenance = {

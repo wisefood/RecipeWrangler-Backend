@@ -25,9 +25,13 @@ def recompute(row):
     lines = row['lines']
     weights = [float(x.get('weight_g') or 0) for x in lines]
     old_total, old_serving = row['total'], row['per_serving']
-    serves = old_total / old_serving if old_total and old_serving else (row['quality'] or {}).get('serves')
+    energy, energy_serving = row['energy'], row['energy_serving']  # the servings the nutrition figures use
+    serves = (energy / energy_serving if energy and energy_serving
+              else old_total / old_serving if old_total and old_serving else (row['quality'] or {}).get('serves'))
     res = sustainability_tool_vector.func(title=row['title'] or '', ingredient_names=[x.get('ingredient') or x.get('name') or '' for x in lines], weights=weights,
-                                          serves=serves, region=row['nutrition_source'])
+                                          serves=serves, region=row['nutrition_source'],
+                                          matched_labels=[x.get('matched_nutritional_ingredient') for x in lines],
+                                          candidate_ids=[x.get('selected_candidate_id') for x in lines])
     mass = sum(weights)
     coverage = round(sum(x['weight_g'] for x in res['details'] if x['cf_val'] is not None) / mass, 4) if mass else 0.0
     low = coverage < MIN_SCORED_SHARE
@@ -85,9 +89,11 @@ def main():
     with get_engine().connect() as conn:
         rows = conn.execute(text(f'''select recipe_id, nutrition_source, title, total_sustainability total, total_sustainability_per_serving per_serving,
             sustainability_per_kg per_kg, nutrition_profiling_details lines,
+            (total_nutrients->>'energy_kcal')::float energy, (total_nutrients_per_serving->>'energy_kcal')::float energy_serving,
+            jsonb_typeof(sustainability_profiling_details) = 'array' had_co2,
             (select sum((x->>'weight_g')::float) from jsonb_array_elements(case when jsonb_typeof(sustainability_profiling_details) = 'array'
                 then sustainability_profiling_details else '[]' end) x) old_mass, profiling_quality quality from {TABLE}''')).mappings().all()
-    results = [recompute(r) for r in rows if r['total'] is not None and isinstance(r['lines'], list) and r['lines']]
+    results = [recompute(r) for r in rows if r['had_co2'] and isinstance(r['lines'], list) and r['lines']]
     print(f"rows {len(rows)}, recomputed {len(results)}, without a footprint {sum(r['per_serving'] is None for r in results)}")
     values = search_values(results)
     print(f"recipes {len(values)}, without a footprint {sum('doc' not in v for v in values.values())}")

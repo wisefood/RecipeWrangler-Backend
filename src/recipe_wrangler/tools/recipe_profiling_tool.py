@@ -210,6 +210,11 @@ def Recipe_Profiling_Tool(payload: Dict[str, Any]) -> Dict[str, Any]:
     nutrition_payload["source"] = _resolve_nutrition_source(nutrition_payload)
     nutrition_result = nutritional_tool_vector.invoke(nutrition_payload)
     nutrition_source_key = nutrition_result.get("source_key", "unknown")
+    lines = nutrition_result.get("details", [])
+    if len(lines) == len(match_names):  # weights after the sanity cap, and the matched food record
+        sustainability_payload["weights"] = [float(x.get("weight_g", w) or 0) for x, w in zip(lines, sustainability_payload["weights"])]
+        sustainability_payload["matched_labels"] = [x.get("matched_nutritional_ingredient") for x in lines]
+        sustainability_payload["candidate_ids"] = [x.get("selected_candidate_id") for x in lines]
     sustainability_result = sustainability_tool_vector.invoke(sustainability_payload)
 
     merged: Dict[str, Any] = {

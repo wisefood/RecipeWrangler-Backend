@@ -71,7 +71,7 @@ def _pending_row(recipe_id, mode, region):
 
 def adaptation_row(recipe_id, mode, region, allergens=(), diet=None, background=None, same_cost=False, similar_time=False):
     """The adaptation row under the user's options. A swap never changes cooking time; with `same_cost` it must also keep the cost category.
-    Without a usable swap, `alternatives` lists similar recipes under the same options."""
+    Without a usable swap, or when the answer only adds a food beside an unchanged recipe, `alternatives` lists similar recipes under the same options."""
     from . import fallback
     row = _swap_row(recipe_id, mode, region, allergens, diet, background)
     if row is None or row['status'] == PENDING:
@@ -87,6 +87,12 @@ def adaptation_row(recipe_id, mode, region, allergens=(), diet=None, background=
             row.update(status='no_suggestion', is_adapted=False, adapted=None, swap=None, benefit=None,
                        reason_code='changes_cost_category', reason=CHANGES_COST_REASON)
     if row['status'] == 'adapted':
+        try:
+            from .nutrients import row_nutrients
+            row = dict(row, **row_nutrients(row))
+        except Exception:  # an answer without recalculated nutrients is still an answer
+            logger.exception('nutrients unavailable for %s', recipe_id)
+    if row['status'] == 'adapted' and not _addition_only(row):
         return row
     try:
         doc = fallback.recipe_doc(recipe_id)
@@ -95,6 +101,12 @@ def adaptation_row(recipe_id, mode, region, allergens=(), diet=None, background=
     except Exception:  # the search index being down must not lose the answer
         logger.exception('similar recipes unavailable for %s', recipe_id)
     return row
+
+
+def _addition_only(row):
+    changes = row.get('swap') or []
+    changes = [changes] if isinstance(changes, dict) else changes
+    return bool(changes) and all('addition' in c or str(c.get('category')).startswith('add_') for c in changes)
 
 
 def _swap_row(recipe_id, mode, region, allergens, diet, background):

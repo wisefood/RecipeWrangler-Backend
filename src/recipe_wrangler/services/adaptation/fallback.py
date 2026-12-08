@@ -96,18 +96,29 @@ def _same_dish(doc, candidates):
     return list(unique.values())
 
 
+def _with_nutrients(recipes, region):
+    """Each suggested recipe with the per-serving nutrients of its stored profile in this region."""
+    stored = _profile_nutrients([r['recipe_id'] for r in recipes], region)
+    return [dict(r, nutrients_per_serving=stored.get(r['recipe_id'])) for r in recipes]
+
+
 def _calories(recipe_ids, region):
     """kcal per serving of each recipe's stored profile in this region."""
+    stored = _profile_nutrients(recipe_ids, region)
+    return {rid: float(n['energy_kcal']) for rid, n in stored.items() if n.get('energy_kcal') is not None}
+
+
+def _profile_nutrients(recipe_ids, region):
     from sqlalchemy import text
 
     from recipe_wrangler.utils.nutrition_postgres import get_engine
 
     from .service import _region_to_source
-    sql = text('SELECT recipe_id, total_nutrients_per_serving->>\'energy_kcal\' FROM "nutrients-recipe-profiles" '
+    sql = text('SELECT recipe_id, total_nutrients_per_serving FROM "nutrients-recipe-profiles" '
                'WHERE recipe_id = ANY(:ids) AND nutrition_source = :source')
     with get_engine().connect() as conn:
         rows = conn.execute(sql, {'ids': list(recipe_ids), 'source': _region_to_source(region)}).all()
-    return {rid: float(kcal) for rid, kcal in rows if kcal is not None}
+    return {rid: values for rid, values in rows if values is not None}
 
 
 def _within_calories(recipe_id, region, candidates):
@@ -150,5 +161,5 @@ def similar_recipes(recipe_id, doc, mode, region, allergens=(), diet=None, same_
         if mode == 'combined':
             found = _within_calories(recipe_id, region_code, found)
         if found:
-            return found[:limit]
+            return _with_nutrients(found[:limit], region_code)
     return []

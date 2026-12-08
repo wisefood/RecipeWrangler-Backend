@@ -1,6 +1,6 @@
 import pytest
 
-from recipe_wrangler.services.adaptation import adaptation_row as rows, fallback
+from recipe_wrangler.services.adaptation import adaptation_row as rows, fallback, nutrients
 
 DOC = {'title': 'Beef stew', 'course_types': ['main-dish'], 'duration': 90, 'cost_category': 'high', 'sust_per_serving': 2.0,
        'nutri_points_ie': 8}
@@ -9,6 +9,7 @@ ADAPTED = {'recipe_id': 'r', 'mode': 'sustainability', 'status': 'adapted', 'is_
 
 def test_known_cost_is_searched_before_unknown_and_time_is_a_range(monkeypatch):
     seen = []
+    monkeypatch.setattr(fallback, '_with_nutrients', lambda found, region: found)
     monkeypatch.setattr(fallback.es, 'build_es_query', lambda c: {'query': {'bool': {'filter': [], 'must': [], 'must_not': []}}})
     monkeypatch.setattr(fallback, '_search', lambda body: seen.append(list(body['query']['bool']['filter'])) or
                         ([] if len(seen) == 1 else [{'_source': {'recipe_id': 'x', 'title': 'Lentil stew'}}]))
@@ -37,6 +38,7 @@ def test_swap_cost_check(monkeypatch, new_price, name, expected):
 
 
 def _wire(monkeypatch, row, check='same'):
+    monkeypatch.setattr(nutrients, 'row_nutrients', lambda _: {})
     monkeypatch.setattr(rows, '_swap_row', lambda *a: dict(row))
     monkeypatch.setattr(fallback, 'swap_cost_check', lambda *a: check)
     monkeypatch.setattr(fallback, 'recipe_doc', lambda _: DOC)
@@ -84,3 +86,10 @@ def test_route_passes_the_options(monkeypatch):
     body = client.get(url, params={'region': 'IE', 'same_cost': True, 'similar_time': True}).json()
     assert body['reason_code'] == 'changes_cost_category' and body['alternatives'] == [{'recipe_id': 'x'}]
     assert client.get(url, params={'region': 'IE', 'same_cost': 'maybe'}).status_code == 422
+
+
+@pytest.mark.parametrize('swap', [[{'addition': 'berries', 'grams_per_serving': 80}], [{'category': 'add_fruit_veg', 'candidate_label': 'Berries'}]])
+def test_addition_only_keeps_the_tip_and_gets_alternatives(monkeypatch, swap):
+    _wire(monkeypatch, dict(ADAPTED, mode='nutrition', swap=swap))
+    row = rows.adaptation_row('r', 'nutrition', 'IE')
+    assert (row['status'], row['swap'], row['alternatives']) == ('adapted', swap, [{'recipe_id': 'x'}])

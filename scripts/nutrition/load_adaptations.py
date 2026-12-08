@@ -50,6 +50,9 @@ def build_rows():
                                    change=round(r['after_per_serving'][name] - r['before_per_serving'][name], 3))
         if r['outcome'] == 'adapted':
             llm = rewrites.get(rid)
+            changes, grade_after = r['changes'], r['grade_after']
+            if llm:  # the text shows the candidate the model chose, which need not be the code's first
+                changes, grade_after = llm['changes'], llm['grade_after']
             if llm:
                 new = {l['position']: l['new'] for l in llm['ingredient_lines']}
                 adapted = dict(title=llm['title'], lines=[new.get(i['position'], t) for i, t in zip(items, lines)], steps=llm['instructions'], changed_positions=sorted(new))
@@ -59,8 +62,8 @@ def build_rows():
                 adapted = dict(title=r['title'], lines=[new.get(i['position'], t) for i, t in zip(items, lines)], steps=steps, changed_positions=sorted(new))
                 benefit = dict(facet='nutrition', tip='; '.join(f"{c['source_line']}: use {c['candidate_label']}" for c in r['changes']), tip_source='code', metric=metric('fibre_g'), swap=[], notes=[])
                 text = 'code_card'
-            rows.append(dict(base, status='adapted', original=original, adapted=adapted, swap=r['changes'], benefit=benefit,
-                             provenance=dict(base['provenance'], text=text, grade_before=r['baseline_grade'], grade_after=r['grade_after'])))
+            rows.append(dict(base, status='adapted', original=original, adapted=adapted, swap=changes, benefit=benefit,
+                             provenance=dict(base['provenance'], text=text, grade_before=r['baseline_grade'], grade_after=grade_after)))
         else:
             a = r['addition']
             serve = f"Serve with: {a['candidate_label'].lower()} ({a['grams_per_serving']} g per serving)"

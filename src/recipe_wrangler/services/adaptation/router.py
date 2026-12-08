@@ -28,8 +28,8 @@ def stored_adaptation(
     region: Literal["IE", "HU", "SI", "EU"] = Query(..., description="Region of the adaptation."),
     allergens: list[str] = Query([], description="User's allergens; no swap may contain them."),
     diet: Literal["vegan", "vegetarian", "pescatarian"] | None = Query(None, description="User's diet; no swap may break it."),
-    same_cost: bool = Query(False, description="Keep the original recipe's cost category."),
-    similar_time: bool = Query(False, description="Keep a cooking time similar to the original recipe's."),
+    same_cost: bool = Query(False, description="Same cost category as the original recipe, or lower."),
+    similar_time: bool = Query(False, description="Same cooking time as the original recipe, or shorter."),
     background_tasks: BackgroundTasks = None,
 ) -> dict:
     """The adaptation of a recipe for one mode and region, in the same shape for every mode: the stored row, or the home-region stored row

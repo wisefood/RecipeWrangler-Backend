@@ -31,14 +31,16 @@ def recipe_doc(recipe_id):
     return hits[0]['_source'] if hits else None
 
 
+COST_ORDER = ('low', 'medium', 'high')
+
+
 def time_range(minutes):
-    """"Similar time": within a quarter of the original, at least 10 minutes either way."""
-    margin = max(10, round(minutes * 0.25))
-    return {'gte': max(1, minutes - margin), 'lte': minutes + margin}
+    """The original's time or less."""
+    return {'gte': 1, 'lte': minutes}
 
 
 def swap_cost_check(recipe_id, row):
-    """'same', 'changed' or 'unknown': the cost category of the recipe's priced lines before and after the swap, in the row's region."""
+    """'same', 'lower', 'changed' (to a higher one) or 'unknown': the cost category of the recipe's priced lines before and after the swap, in the row's region."""
     lines, serves = _profile_lines(recipe_id, row['region'])
     changes = row.get('swap') or []
     changes = [changes] if isinstance(changes, dict) else changes
@@ -77,7 +79,8 @@ def swap_cost_check(recipe_id, row):
     categories = old.get('recipe_cost_category'), new.get('recipe_cost_category')
     if None in categories or any(old_at[old_key] not in priced[0] or new_at[new_key] not in priced[1] for old_key, new_key in swapped):
         return 'unknown'
-    return 'same' if categories[0] == categories[1] else 'changed'
+    before, after_cost = (COST_ORDER.index(c) for c in categories)
+    return 'same' if after_cost == before else 'lower' if after_cost < before else 'changed'
 
 
 def _profile_lines(recipe_id, region):
@@ -130,8 +133,8 @@ def _within_calories(recipe_id, region, candidates):
 
 
 def similar_recipes(recipe_id, doc, mode, region, allergens=(), diet=None, same_cost=False, similar_time=False, limit=3):
-    """Same kind of dish (title words, else course), most similar title first, better on the mode's goal. `same_cost` keeps the original's cost category (recipes of unknown cost only if none has it);
-    `similar_time` keeps its duration range. An option the original has no value for cannot be applied."""
+    """Same kind of dish (title words, else course), most similar title first, better on the mode's goal. `same_cost` keeps the original's cost category or a lower one (recipes of unknown cost only if none has it);
+    `similar_time` keeps its duration or less. An option the original has no value for cannot be applied."""
     region_code, region = region.upper(), es._resolve_region(region)
     points, co2 = f'nutri_points_{region}', 'sust_per_serving'
     goals = {'nutrition': (points,), 'sustainability': (co2,), 'combined': (points, co2)}[mode]
@@ -152,7 +155,7 @@ def similar_recipes(recipe_id, doc, mode, region, allergens=(), diet=None, same_
         query['filter'].append({'range': {'duration': time_range(doc['duration'])}})
     cost_passes = [None]
     if same_cost and doc.get('cost_category'):
-        cost_passes = [{'term': {'cost_category': doc['cost_category']}},
+        cost_passes = [{'terms': {'cost_category': list(COST_ORDER[:COST_ORDER.index(doc['cost_category']) + 1])}},
                        {'bool': {'must_not': {'exists': {'field': 'cost_category'}}}}]
     base = list(query['filter'])
     for cost in cost_passes:

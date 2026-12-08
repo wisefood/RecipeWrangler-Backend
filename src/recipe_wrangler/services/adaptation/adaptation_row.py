@@ -15,7 +15,7 @@ from .sustainability_reasons import WHY as SUSTAINABILITY_WHY
 logger = logging.getLogger(__name__)
 
 PENDING = 'pending'
-CHANGES_COST_REASON = 'The swap would move the recipe to another cost category, so similar recipes are listed instead.'
+CHANGES_COST_REASON = 'The swap would move the recipe to a higher cost category, so similar recipes are listed instead.'
 ALTERNATIVES_REASON = {'already_healthy': 'Already a healthy choice. You might also like these.',
                        'healthier_alternatives': 'Healthier alternatives to this recipe.'}
 PENDING_REASON = 'No stored adaptation yet; the live engine is running in the background. Poll this endpoint again.'
@@ -72,7 +72,7 @@ def _pending_row(recipe_id, mode, region):
 
 
 def adaptation_row(recipe_id, mode, region, allergens=(), diet=None, background=None, same_cost=False, similar_time=False):
-    """The adaptation row under the user's options. A swap never changes cooking time; with `same_cost` it must also keep the cost category.
+    """The adaptation row under the user's options. A swap never changes cooking time; with `same_cost` it must also not raise the cost category.
     Without a usable swap, `alternatives` lists similar recipes under the same options. An answer that only adds a food beside the recipe
     is replaced by them when there are any."""
     from . import fallback

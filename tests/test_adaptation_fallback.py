@@ -7,7 +7,7 @@ DOC = {'title': 'Beef stew', 'course_types': ['main-dish'], 'duration': 90, 'cos
 ADAPTED = {'recipe_id': 'r', 'mode': 'sustainability', 'status': 'adapted', 'is_adapted': True, 'swap': {}, 'reason_code': None, 'region': 'IE', 'version': 'v'}
 
 
-def test_known_cost_is_searched_before_unknown_and_time_is_a_range(monkeypatch):
+def test_known_cost_is_searched_before_unknown_and_time_and_cost_are_upper_limits(monkeypatch):
     seen = []
     monkeypatch.setattr(fallback, '_with_nutrients', lambda found, region: found)
     monkeypatch.setattr(fallback.es, 'build_es_query', lambda c: {'query': {'bool': {'filter': [], 'must': [], 'must_not': []}}})
@@ -15,18 +15,18 @@ def test_known_cost_is_searched_before_unknown_and_time_is_a_range(monkeypatch):
                         ([] if len(seen) == 1 else [{'_source': {'recipe_id': 'x', 'title': 'Lentil stew'}}]))
     found = fallback.similar_recipes('r', DOC, 'sustainability', 'IE', same_cost=True, similar_time=True)
     assert found == [{'recipe_id': 'x', 'title': 'Lentil stew'}]
-    assert seen[0][1:] == [{'range': {'duration': {'gte': 68, 'lte': 112}}}, {'term': {'cost_category': 'high'}}]
+    assert seen[0][1:] == [{'range': {'duration': {'gte': 1, 'lte': 90}}}, {'terms': {'cost_category': ['low', 'medium', 'high']}}]
     assert seen[1][2] == {'bool': {'must_not': {'exists': {'field': 'cost_category'}}}}
 
 
-@pytest.mark.parametrize('new_price, name, expected', [(2.0, 'tofu', 'same'), (40.0, 'lobster', 'changed'), (None, 'mystery', 'unknown')])
+@pytest.mark.parametrize('new_price, name, expected', [(2.0, 'tofu', 'same'), (40.0, 'lobster', 'changed'), (0.1, 'beans', 'lower'), (None, 'mystery', 'unknown')])
 def test_swap_cost_check(monkeypatch, new_price, name, expected):
     prices = {'beef': 2.0, name: new_price}
 
     def cost(items, serves, region, calibration=None):
         rows = [{'position': i, 'cost_status': 'costed' if prices[x['name']] else 'unmatched_product'} for i, x in enumerate(items)]
         total = sum(prices[x['name']] or 0 for x in items)
-        return {'ingredients': rows, 'recipe_cost_category': 'low' if total < 10 else 'high'}
+        return {'ingredients': rows, 'recipe_cost_category': 'low' if total < 1 else 'medium' if total < 10 else 'high'}
 
     monkeypatch.setattr(fallback, '_profile_lines', lambda *a: ([{'position': 0, 'name': 'beef', 'weight_g': 100}], 2))
     monkeypatch.setattr(fallback, 'load_recipe_cost_calibration', lambda region: None)

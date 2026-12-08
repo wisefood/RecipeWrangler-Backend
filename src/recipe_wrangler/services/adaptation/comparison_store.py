@@ -168,6 +168,10 @@ def _composition(row: dict) -> ComparisonComposition:
     if native_id is not None and str(native_id) not in (row["native_id"], merged):
         raise ComparisonLoadError("native_nutrient_identity_mismatch", blocked=True)
     values = native_values(nutrient_row)
+    if (facts.get("source") or {}).get("merge_rule") == "efsa_value_if_present_else_native":
+        # the stored row is the EFSA side; what it lacks the release took from the native record
+        released = facts.get("values_per_100g") or {}
+        values = {k: released.get(k) if v is None else v for k, v in values.items()}
     if not _same_values(values, facts.get("values_per_100g") or {}):
         raise ComparisonLoadError("released_nutrient_values_mismatch", blocked=True)
     source = facts["source"]

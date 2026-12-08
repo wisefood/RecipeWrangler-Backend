@@ -19,6 +19,19 @@ LOWER_RATIO = 0.7         # search targets: factor <= 70% of the source's
 MIN_SCORED_SHARE = 0.95   # >= 95% of the recipe mass must have a factor
 PLANT_PROTEIN = True    # owner, 17 Nov: half of a chicken/turkey/meat line replaced by the same weight of cooked lentils, in stewed or curried dishes only
 PULSE_DISH = re.compile(r'stew|soup|curry|chilli|chili|casserole|hotpot|tagine|goulash|risotto|pilaf|dahl|bolognese|ragu|rogan|jalfrezi|korma|tikka|biryani|bake|pie\b|cottage|shepherd|broth|pottage|paprikash|ragout|sauce', re.I)
+# 8 Dec: half lentils needs meat cut small and cooked in the dish, not a whole, bone-in, sliced or stir-fried piece
+NOT_A_PULSE_DISH = re.compile(r'stir[- ]?fr(y|ied)|\bwraps?\b|stuffed pepper|baked potato', re.I)
+WHOLE_PIECE = re.compile(r'\bthighs?\b|\bfor roasting\b|\bgrilled and sliced\b', re.I)
+STEWED_DISH = re.compile(r'stew|soup|curry|casserole|hotpot|tagine|goulash|risotto|pilaf|dahl|bolognese|ragu|rogan|jalfrezi|korma|tikka|biryani|pie\b|cottage|shepherd|broth|pottage|paprikash|ragout', re.I)
+CUT_SMALL = re.compile(r'\b(diced?|cubed?|cubes|chunks?|mince[d]?|bite[- ]sized)\b', re.I)
+
+
+def lentils_fit(title, line, label, steps):
+    if not PULSE_DISH.search(title) or NOT_A_PULSE_DISH.search(title) or WHOLE_PIECE.search(line):
+        return False
+    return bool(STEWED_DISH.search(title) or CUT_SMALL.search(f'{line} {label} {steps}'))  # 'sauce', 'bake' or 'chilli' alone is not enough
+
+
 PULSE = re.compile(r'\blentils?\b.*\b(boiled|cooked|stewed)\b|\b(boiled|cooked|stewed)\b.*\blentils?\b', re.I)
 SKIP_SOURCE_ROLES = ('ready_dish', 'beverage', 'baby_food', 'stock')
 LOW_IMPACT_PLANT = ('vegetable', 'allium', 'fruit', 'potato_root', 'herb_spice', 'legume', 'nut_seed')  # never swapped for climate
@@ -253,7 +266,7 @@ def adapt(case, snapshot, recipe, records, item_factor, label_factor, use_table=
                         break
         if bone:
             continue
-        if PLANT_PROTEIN and PULSE_DISH.search(title) and role_of(label) in ('poultry', 'red_meat') and not PROCESSED_MEAT.search(label + ' ' + line) and not OFFAL.search(label):
+        if PLANT_PROTEIN and lentils_fit(title, line, label, instructions_text(recipe)) and role_of(label) in ('poultry', 'red_meat') and not PROCESSED_MEAT.search(label + ' ' + line) and not OFFAL.search(label):
             tier = regional_first([r for r in pool if PULSE.search(r['label'])], region, dataset)[0]
             for r in sorted(tier, key=lambda r: (r['cf'], r['label']))[:3]:
                 if judge(item, w, ref_cf, label, r, 0.5, 'table:half_meat_half_lentils', 'half of the meat replaced by the same weight of cooked lentils', partial=True):

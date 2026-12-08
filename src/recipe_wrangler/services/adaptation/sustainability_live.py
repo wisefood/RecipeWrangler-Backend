@@ -62,7 +62,8 @@ def factor_route(name, weight_g, region='eu', label='', candidate_id=''):
         cf, rec = _codes()[code]
         return cf, 'agribalyse', 'ciqual_code_join', rec
     if COMPOSITE.search(name) or COMPOSITE.search(label):
-        return None, None, 'composite_unscored', None  # a dough, cake or soup is not its main ingredient
+        cf, source, rec = FM.ready_factor(name)  # a dough, cake or soup is not its main ingredient
+        return (cf, source, 'ready_product', rec) if cf is not None else (None, None, 'composite_unscored', None)
     order = (('label_rule', label), ('name_rule', name)) if len(content_words(name)) <= 1 else (('name_rule', name), ('label_rule', label))
     for route, text in order:  # a bare word ('cheese') defers to the matcher's more specific record ('Cheese, cottage')
         if text:
@@ -72,6 +73,9 @@ def factor_route(name, weight_g, region='eu', label='', candidate_id=''):
     cf = FM.concito_factor(name, region)
     if cf is not None:
         return cf, 'concito', 'concito_fallback', name
+    cf, _, rec = FM.gap_factor(name)
+    if cf is not None:
+        return cf, 'estimate', 'gap_rule', rec  # 'estimate' here: totals only, never swapped
     role, cf = FM.role_average(name)
     return (cf, 'estimate', 'role_average', role) if cf is not None else (None, None, 'none', None)
 

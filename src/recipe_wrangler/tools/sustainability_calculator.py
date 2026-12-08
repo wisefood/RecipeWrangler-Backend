@@ -10,6 +10,7 @@ from recipe_wrangler.tools.sustainability_factors import factor_for
 
 SOURCE_LABEL = {"agribalyse": "AGRIBALYSE 3.2", "concito": "CONCITO v1.2 (fallback)", "estimate": "role average (estimate)"}
 POLICY_VERSION = "agribalyse-3.2-reviewed-name-mapping-v1"
+MIN_SCORED_SHARE = 0.95  # of recipe weight; below this a recipe has no footprint
 
 
 def best_sustainability_match(ing_name: str, weight_g: float = 0.0, region: Optional[str] = None) -> Tuple[Optional[float], Optional[str], str]:

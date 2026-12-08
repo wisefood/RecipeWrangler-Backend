@@ -12,6 +12,7 @@ from recipe_wrangler.schemas import RecipeState
 from recipe_wrangler.tools.nutritional_calculator import nutritional_tool_vector
 from recipe_wrangler.tools.parse_recipe_tool import split_salt_and_pepper_rows
 from recipe_wrangler.tools.sustainability_calculator import (
+    MIN_SCORED_SHARE,
     sustainability_tool_vector,
 )
 from recipe_wrangler.utils.nutri_score import (
@@ -547,7 +548,11 @@ def Recipe_Profiling_Node(state: RecipeState) -> RecipeState:
         float(d.get("weight_g") or 0.0) for d in _sus_details if d.get("cf_val") is not None
     )
     sustainability_coverage = round((_sus_matched_w / _total_w), 4) if _total_w else 0.0
-    sustainability_low_coverage = sustainability_coverage < _LOW_COVERAGE_THRESHOLD
+    sustainability_low_coverage = sustainability_coverage < MIN_SCORED_SHARE
+    if sustainability_low_coverage:  # no footprint rather than one that counts the unscored weight as zero
+        total_sustainability = total_sustainability_per_serving = None
+        totals.update(total_sustainability=None, total_sustainability_per_serving=None)
+        profile["sustainability_per_kg"] = None
 
     # How many ingredients actually got a weight — counted, not weighted.
     #

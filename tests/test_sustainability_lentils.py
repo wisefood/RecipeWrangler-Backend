@@ -22,3 +22,10 @@ def test_meat_cut_small_in_a_cooked_dish(title, line, steps):
 ])
 def test_whole_sliced_or_stir_fried_meat_is_left_alone(title, line, steps):
     assert not lentils_fit(title, line, 'Chicken', steps)
+
+
+def test_flavoured_yogurt_is_not_swapped_for_its_fruit():
+    from recipe_wrangler.services.adaptation.sustainability_adaptation import loses_yogurt
+    assert loses_yogurt('Yogurt, strawberry', '125g of strawberry yoghurt', 'Strawberries, raw')
+    assert not loses_yogurt('Cream', '100ml cream', 'Strawberries, raw')
+    assert not loses_yogurt('Creme fraiche', 'creme fraiche', 'Greek yogurt')

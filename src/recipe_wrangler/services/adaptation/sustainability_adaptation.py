@@ -26,6 +26,14 @@ STEWED_DISH = re.compile(r'stew|soup|curry|casserole|hotpot|tagine|goulash|risot
 CUT_SMALL = re.compile(r'\b(diced?|cubed?|cubes|chunks?|mince[d]?|bite[- ]sized)\b', re.I)
 
 
+YOGURT = re.compile(r'yogh?o?urt', re.I)
+
+
+def loses_yogurt(label, line, target):
+    """'strawberry yoghurt' reads as a fruit by role; the yogurt is what the recipe needs."""
+    return bool(YOGURT.search(f'{label} {line}')) and not YOGURT.search(target)
+
+
 def lentils_fit(title, line, label, steps):
     if not PULSE_DISH.search(title) or NOT_A_PULSE_DISH.search(title) or WHOLE_PIECE.search(line):
         return False
@@ -187,6 +195,8 @@ def adapt(case, snapshot, recipe, records, item_factor, label_factor, use_table=
             why.append('below_co2_floor')
         if not partial:
             why += [p for p in role_problems(label, r['label'], lenient=True) + local_problems(label, r['label'], solid_fat) if p not in allow]
+        if loses_yogurt(label, item.original_text or item.name or '', r['label']):
+            why.append('yogurt_stays_yogurt')
         if restriction_problems([{'operation': 'SWAP_FOOD', 'candidate_label': r['label'], 'matched_label': label}], texts, allergens, diet):
             why.append('allergen_or_diet')
         if why:

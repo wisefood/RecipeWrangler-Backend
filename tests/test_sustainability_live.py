@@ -111,7 +111,8 @@ def test_ciqual_code_join_uses_the_shipped_table():
 def test_get_route_serves_the_stored_row_unless_restrictions_are_sent(monkeypatch):
     from recipe_wrangler.repositories import recipe_adaptations
     from recipe_wrangler.services.adaptation import router
-    monkeypatch.setattr(recipe_adaptations, 'get_adaptation', lambda rid, mode, region: {'status': 'adapted', 'stored': True})
+    monkeypatch.setattr(recipe_adaptations, 'get_adaptation', lambda rid, mode, region: {'status': 'adapted', 'stored': True,
+        'original': {'lines': ['200g pasta']}, 'swap': {'operation': 'SWAP_FOOD', 'candidate_label': 'mozzarella'}})
     seen = {}
     monkeypatch.setattr(live, 'adapt_active_recipe', lambda rid, region, allergens=(), diet=None: seen.update(a=list(allergens), d=diet) or {'status': 'adapted', 'source': 'live'})
     assert router.stored_adaptation('r1', 'sustainability', 'IE', allergens=[], diet=None)['stored'] is True and not seen

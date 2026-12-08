@@ -141,6 +141,10 @@ def _swap_row(recipe_id, mode, region, allergens, diet, background):
         fallback = get_any_adaptation(recipe_id, mode)
         if fallback is not None:
             row = dict(fallback, requested_region=region, region_fallback=True)
+    if restricted and recompute_when_restricted and row is not None and row['status'] == 'adapted':
+        checked = restrict_stored_row(row, allergens, diet)  # the stored rewrite when it passes; otherwise the engine looks again
+        if checked['status'] == 'adapted':
+            return checked
     if live and (row is None or (restricted and recompute_when_restricted)):
         if row is None and background is not None:
             key = (recipe_id, mode, region, tuple(allergens), diet)

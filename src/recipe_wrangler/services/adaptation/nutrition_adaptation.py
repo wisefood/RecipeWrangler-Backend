@@ -1359,7 +1359,8 @@ def restrict_stored_row(row, allergens=(), diet=None):
         if i < len(adapted.get('lines') or []):
             shown.append({'operation': 'SWAP_FOOD', 'candidate_label': adapted['lines'][i]})
     swap = row['swap'] if isinstance(row['swap'], list) else [row['swap']]  # sustainability stores one swap as an object
-    bad = restriction_problems(swap + shown, row['original']['lines'], allergens, diet)
+    records = [{'operation': 'SWAP_FOOD', 'candidate_label': x['record_label']} for x in swap if x and x.get('record_label')]  # 'margarine' may hide the record's allergen
+    bad = restriction_problems(swap + shown + records, row['original']['lines'], allergens, diet)
     if bad:
         return dict(row, status='no_suggestion', is_adapted=False, reason_code='alternatives_add_allergen', offending=bad, adapted=None, swap=None, benefit=None)
     return row

@@ -8,7 +8,7 @@ spec.loader.exec_module(M)
 
 def row(*lines):
     return dict(recipe_id='r', nutrition_source='eu', title='t', total=2.0, per_serving=1.0, per_kg=4.0,
-                details=[{'ingredient': n, 'weight_g': w} for n, w in lines], quality={'serves': 2})
+                lines=[{'ingredient': n, 'weight_g': w} for n, w in lines], old_mass=100.0, quality={'serves': 2})
 
 
 def test_unscored_weight_removes_the_footprint():

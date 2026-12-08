@@ -1,4 +1,5 @@
-"""Recompute the stored recipe CO2e from the stored ingredient names and weights, in Postgres and in the recipe search index.
+"""Recompute the stored recipe CO2e from the names and weights of the nutrition lines (the current ones; the old CO2e lines kept
+superseded weights), in Postgres and in the recipe search index.
 
 Dry run unless --apply. Back up the profiles table first. Only the CO2e columns, the CO2e line details and the CO2e coverage
 fields of `profiling_quality` are written; a recipe under MIN_SCORED_SHARE gets no footprint.
@@ -21,19 +22,19 @@ if (ctx._source.profiles != null) { for (p in ctx._source.profiles) { p.sust_per
 
 
 def recompute(row):
-    lines = row['details']
-    weights = [float(x['weight_g']) for x in lines]
+    lines = row['lines']
+    weights = [float(x.get('weight_g') or 0) for x in lines]
     old_total, old_serving = row['total'], row['per_serving']
     serves = old_total / old_serving if old_total and old_serving else (row['quality'] or {}).get('serves')
-    res = sustainability_tool_vector.func(title=row['title'] or '', ingredient_names=[x['ingredient'] for x in lines], weights=weights,
+    res = sustainability_tool_vector.func(title=row['title'] or '', ingredient_names=[x.get('ingredient') or x.get('name') or '' for x in lines], weights=weights,
                                           serves=serves, region=row['nutrition_source'])
     mass = sum(weights)
     coverage = round(sum(x['weight_g'] for x in res['details'] if x['cf_val'] is not None) / mass, 4) if mass else 0.0
     low = coverage < MIN_SCORED_SHARE
     total = None if low else res['total_sustainability']
     per_kg = None
-    if not low and row['per_kg'] and old_total:  # same cooked-weight basis as before
-        per_kg = row['per_kg'] * total / old_total
+    if not low and row['per_kg'] and old_total and row['old_mass']:  # same cooked-weight yield as before, on the current weights
+        per_kg = total / (old_total / row['per_kg'] * mass / row['old_mass'])
     return dict(recipe_id=row['recipe_id'], nutrition_source=row['nutrition_source'], total=total,
                 per_serving=None if low else res['total_sustainability_per_serving'], per_kg=per_kg,
                 details=json.dumps(res['details']),
@@ -83,8 +84,10 @@ def main():
     args = parser.parse_args()
     with get_engine().connect() as conn:
         rows = conn.execute(text(f'''select recipe_id, nutrition_source, title, total_sustainability total, total_sustainability_per_serving per_serving,
-            sustainability_per_kg per_kg, sustainability_profiling_details details, profiling_quality quality from {TABLE}''')).mappings().all()
-    results = [recompute(r) for r in rows if isinstance(r['details'], list) and r['details']]
+            sustainability_per_kg per_kg, nutrition_profiling_details lines,
+            (select sum((x->>'weight_g')::float) from jsonb_array_elements(case when jsonb_typeof(sustainability_profiling_details) = 'array'
+                then sustainability_profiling_details else '[]' end) x) old_mass, profiling_quality quality from {TABLE}''')).mappings().all()
+    results = [recompute(r) for r in rows if r['total'] is not None and isinstance(r['lines'], list) and r['lines']]
     print(f"rows {len(rows)}, recomputed {len(results)}, without a footprint {sum(r['per_serving'] is None for r in results)}")
     values = search_values(results)
     print(f"recipes {len(values)}, without a footprint {sum('doc' not in v for v in values.values())}")

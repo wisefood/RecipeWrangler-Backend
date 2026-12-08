@@ -16,6 +16,8 @@ logger = logging.getLogger(__name__)
 
 PENDING = 'pending'
 CHANGES_COST_REASON = 'The swap would move the recipe to another cost category, so similar recipes are listed instead.'
+ALTERNATIVES_REASON = {'already_healthy': 'Already a healthy choice. You might also like these.',
+                       'healthier_alternatives': 'Healthier alternatives to this recipe.'}
 PENDING_REASON = 'No stored adaptation yet; the live engine is running in the background. Poll this endpoint again.'
 
 # (recipe_id, mode, region, allergens, diet) -> live-engine row, or None while the background run is in flight
@@ -71,7 +73,8 @@ def _pending_row(recipe_id, mode, region):
 
 def adaptation_row(recipe_id, mode, region, allergens=(), diet=None, background=None, same_cost=False, similar_time=False):
     """The adaptation row under the user's options. A swap never changes cooking time; with `same_cost` it must also keep the cost category.
-    Without a usable swap, or when the answer only adds a food beside an unchanged recipe, `alternatives` lists similar recipes under the same options."""
+    Without a usable swap, `alternatives` lists similar recipes under the same options. An answer that only adds a food beside the recipe
+    is replaced by them when there are any."""
     from . import fallback
     row = _swap_row(recipe_id, mode, region, allergens, diet, background)
     if row is None or row['status'] == PENDING:
@@ -86,20 +89,35 @@ def adaptation_row(recipe_id, mode, region, allergens=(), diet=None, background=
         if check == 'changed':
             row.update(status='no_suggestion', is_adapted=False, adapted=None, swap=None, benefit=None,
                        reason_code='changes_cost_category', reason=CHANGES_COST_REASON)
-    if row['status'] == 'adapted':
-        try:
-            from .nutrients import row_nutrients
-            row = dict(row, **row_nutrients(row))
-        except Exception:  # an answer without recalculated nutrients is still an answer
-            logger.exception('nutrients unavailable for %s', recipe_id)
     if row['status'] == 'adapted' and not _addition_only(row):
-        return row
+        return _with_nutrients(row)
     try:
         doc = fallback.recipe_doc(recipe_id)
         if doc is not None:
             row['alternatives'] = fallback.similar_recipes(recipe_id, doc, mode, region, allergens, diet, same_cost, similar_time)
     except Exception:  # the search index being down must not lose the answer
         logger.exception('similar recipes unavailable for %s', recipe_id)
+    if row['status'] != 'adapted':
+        return row
+    return _alternatives_instead(row) if row.get('alternatives') else _with_nutrients(row)  # "serve with" only when nothing else
+
+
+def _with_nutrients(row):
+    try:
+        from .nutrients import row_nutrients
+        return dict(row, **row_nutrients(row))
+    except Exception:  # an answer without recalculated nutrients is still an answer
+        logger.exception('nutrients unavailable for %s', row.get('recipe_id'))
+        return row
+
+
+def _alternatives_instead(row):
+    """An added side leaves the recipe as it was, so similar recipes are the one answer; the wording depends on the recipe's own grade."""
+    healthy = str((row.get('provenance') or {}).get('grade_before')).endswith('A')
+    code = 'already_healthy' if healthy else 'healthier_alternatives'
+    row = dict(row, status='no_suggestion', is_adapted=False, original=None, adapted=None, swap=None, benefit=None,
+               reason_code=code, reason=ALTERNATIVES_REASON[code])
+    row.pop('cost_check', None)
     return row
 
 

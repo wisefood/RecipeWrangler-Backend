@@ -89,7 +89,11 @@ def test_route_passes_the_options(monkeypatch):
 
 
 @pytest.mark.parametrize('swap', [[{'addition': 'berries', 'grams_per_serving': 80}], [{'category': 'add_fruit_veg', 'candidate_label': 'Berries'}]])
-def test_addition_only_keeps_the_tip_and_gets_alternatives(monkeypatch, swap):
-    _wire(monkeypatch, dict(ADAPTED, mode='nutrition', swap=swap))
+@pytest.mark.parametrize('grade, code', [('Nutriscore_A', 'already_healthy'), ('Nutriscore_C', 'healthier_alternatives')])
+def test_addition_gives_way_to_similar_recipes(monkeypatch, swap, grade, code):
+    _wire(monkeypatch, dict(ADAPTED, mode='nutrition', swap=swap, provenance={'grade_before': grade}))
     row = rows.adaptation_row('r', 'nutrition', 'IE')
-    assert (row['status'], row['swap'], row['alternatives']) == ('adapted', swap, [{'recipe_id': 'x'}])
+    assert (row['status'], row['reason_code'], row['swap'], row['alternatives']) == ('no_suggestion', code, None, [{'recipe_id': 'x'}])
+    monkeypatch.setattr(fallback, 'similar_recipes', lambda *a: [])
+    row = rows.adaptation_row('r', 'nutrition', 'IE')
+    assert (row['status'], row['swap']) == ('adapted', swap)

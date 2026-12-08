@@ -1384,6 +1384,7 @@ def live_row(result, region):
     steps = [STEP_NUMBER.sub('', x) for x in flat_steps(card.get('instructions'))]
     if outcome == 'enriched':
         add, serve = result['enrichment'], card['serve_with']
+        row['provenance'] = dict(row['provenance'], grade_before=(result.get('baseline') or {}).get('grade'))
         return dict(row, status='adapted', is_adapted=True, swap=[{'addition': add['addition'], 'grams_per_serving': add['grams_per_serving']}],
                     original=dict(title=title, lines=lines, steps=steps),
                     adapted=dict(title=title, lines=lines + [serve], steps=steps + [serve], changed_positions=[len(lines)]),

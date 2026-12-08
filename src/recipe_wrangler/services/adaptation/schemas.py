@@ -306,4 +306,4 @@ class AdaptationResponse(BaseModel):
     nutrients_per_serving: dict | None = Field(None, description="{before, after} of the adapted recipe; null when it cannot be recalculated.")
     nutri_score: dict | None = Field(None, description="{before, after} letters; after is null when a food is only added beside the recipe.")
     alternatives: list[dict] | None = Field(None, description="Similar recipes that do better on the goal, each with its nutrients_per_serving: "
-                                            "when there is no usable swap, or the answer only adds a food beside the recipe.")
+                                            "when there is no usable swap.")

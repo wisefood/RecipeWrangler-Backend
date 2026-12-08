@@ -38,3 +38,16 @@ def test_stated_part_only_refuses_another_part():
 
 def test_a_refusal_with_a_named_subtype_does_not_crash():
     assert refine("Cheese, swiss", "cheese", None, [], {}, annotate) is None
+
+
+def test_stated_words_pick_the_closer_record_under_the_same_heading():
+    assert choose("bread, white wheat", "bread", "Bread, wheat", ["Bread, wheat", "Bread, wheat, white wheat"]) == "Bread, wheat, white wheat"
+
+
+@pytest.mark.parametrize("stated, parsed, current, other", [
+    ("tart apple, cored & chopped", "apple", "Apple", "Apple tart"),
+    ("sour cream, reduced-fat", "sour cream", "12% sour cream", "Dips, sour-cream based, reduced fat"),
+    ("long green chillies, chopped", "chilli", "Chilli, green, raw", "Chilli, Quorn, homemade"),
+])
+def test_ordinary_recipe_lines_are_not_reranked(stated, parsed, current, other):
+    assert choose(stated, parsed, current, [current, other]) == current

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 
+from recipe_wrangler.catalog.vocabularies import food_groups_from_ingredient_paths, name_food_groups
 from recipe_wrangler.utils.food_identity import compare_identities
 
 from recipe_wrangler.repositories.vector_matchers import query_vector_collection
@@ -421,6 +422,25 @@ def match_ingredient_to_foodon(
         return foodon_id, "ancestor_embedding", round(1.0 - distance, 3), True
 
     return None
+
+
+def keep_food_groups(session, name: str, hit: tuple[str, str, float, bool]) -> tuple[str, str, float, bool]:
+    """Keep the broad class when the closer "same words" class would lose a food group.
+
+    Parts of the imported graph are disconnected: "pea (frozen)" reaches no vegetable class.
+    """
+    broad = match_reviewed_alias(name) if hit[1] == "same_words" else None
+    if not broad:
+        return hit
+
+    def groups(foodon_id: str) -> set[str]:
+        rows = session.run(
+            "MATCH p=(:FoodOnClass {foodon_id: $id})-[:SUBCLASS_OF*0..]->(a) "
+            "RETURN a.foodon_id AS id, min(length(p)) AS distance", id=foodon_id)
+        paths = [{"ingredient": name, "foodon_id": r["id"], "distance": r["distance"]} for r in rows]
+        return set(food_groups_from_ingredient_paths(paths)[0]) | name_food_groups(name)
+
+    return hit if groups(broad[0]) <= groups(hit[0]) else broad
 
 
 def write_link(

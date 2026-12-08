@@ -1,6 +1,7 @@
 import pytest
 
 from recipe_wrangler.utils.foodon_matching import (
+    keep_food_groups,
     match_ingredient_to_foodon,
     normalize_foodon_label,
 )
@@ -75,3 +76,14 @@ def test_class_with_the_same_words_beats_a_broad_group(monkeypatch, name, label,
         lambda *_args: [{"id": "FOODON_X", "metadata": {"label": label}}],
     )
     assert match_ingredient_to_foodon(name, {})[0] == expected
+
+
+@pytest.mark.parametrize(("new_ancestors", "kept"), [(["FOODON_X"], False), (["FOODON_X", "FOODON_00001261"], True)])
+def test_same_words_class_may_not_drop_a_food_group(new_ancestors, kept) -> None:
+    class Session:
+        def run(self, _query, id):
+            ids = new_ancestors if id == "FOODON_X" else [id]
+            return [{"id": found, "distance": 1} for found in ids]
+
+    hit = keep_food_groups(Session(), "frozen peas", ("FOODON_X", "same_words", 1.0, False))
+    assert hit[0] == ("FOODON_X" if kept else "FOODON_00001261")

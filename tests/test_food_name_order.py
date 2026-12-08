@@ -50,3 +50,8 @@ def test_ingredient_names_reword_like_labels(name, expected):
 
 def test_sweetener_syrup_is_named_by_its_kind():
     assert natural_food_name("Sweetener, syrup, agave") == "agave syrup"
+
+
+def test_a_category_that_states_the_product_form_is_kept():
+    assert natural_food_name("Snacks, potato sticks") == "Snacks, potato sticks"
+    assert natural_food_name("Beverages, carbonated, orange") == "Beverages, carbonated, orange"

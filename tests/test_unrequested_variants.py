@@ -81,3 +81,21 @@ def test_blanching_alone_does_not_refuse_the_plain_record(query, vetoed):
     gate._check("test", {"id": "1", "document": "Broccoli, raw"})
     gate._check("test", {"id": "2", "document": "Broccoli, steamed" if not vetoed else "Broccoli, fried"})
     assert gate.unstated_fallback("BROCCOLI") is vetoed
+
+
+@pytest.mark.parametrize("query, plain, variant", [
+    ("sausage", "Sausage, pork", "Sausage, meatless"),
+    ("sweet potato", "Sweet potato, raw", "Sweet potato leaves, raw"),
+    ("lemon", "Lemons, raw", "Lemon peel, raw"),
+    ("lemon", "Lemons, raw, without peel", "Lemon peel, raw"),
+])
+def test_unasked_substitute_or_part_loses_even_when_closer(query, plain, variant):
+    assert pick(query, (plain, 0.14), (variant, 0.11)) == plain
+
+
+@pytest.mark.parametrize("query, asked, plain", [
+    ("vegetarian sausage", "Sausage, meatless", "Sausage, pork"),
+    ("lemon peel", "Lemon peel, raw", "Lemons, raw"),
+])
+def test_asked_substitute_or_part_stays(query, asked, plain):
+    assert pick(query, (plain, 0.14), (asked, 0.11)) == asked

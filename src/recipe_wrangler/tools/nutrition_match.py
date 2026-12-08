@@ -1826,8 +1826,15 @@ _DIET_VARIANT_RE = re.compile(
 _ASKS_FOR_VARIANT_RE = re.compile(rf"{_DIET_VARIANT_RE.pattern}|%|\b(?:skim(?:med)?|lean|diet)\b", re.IGNORECASE)
 
 
+# A meat substitute, or the peel or leaves of a food, is a different thing from the food named alone.
+_SUBSTITUTE_RE = re.compile(r"\b(?:meatless|meat[- ]free|vegetarian|vegan)\b", re.IGNORECASE)
+_OUTER_PART_RE = re.compile(r"(?<!without )\b(?:peel|leaves)\b", re.IGNORECASE)
+_ASKS_FOR_PART_RE = re.compile(r"\b(?:peel|zest|rind|leaf|leaves)\b", re.IGNORECASE)
+
+
 def _unasked_variant(query_name: str, candidate_name: str) -> bool:
-    return bool(_DIET_VARIANT_RE.search(candidate_name)) and not _ASKS_FOR_VARIANT_RE.search(query_name)
+    return any(found.search(candidate_name) and not asked.search(query_name) for found, asked in (
+        (_DIET_VARIANT_RE, _ASKS_FOR_VARIANT_RE), (_SUBSTITUTE_RE, _SUBSTITUTE_RE), (_OUTER_PART_RE, _ASKS_FOR_PART_RE)))
 
 
 def _selected_match_level(

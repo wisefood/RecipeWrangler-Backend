@@ -80,6 +80,18 @@ def alias_index(rows):
 _PLAIN_CHOCOLATE_CHIPS_RE = re.compile(
     r"(?:real\s+|mini\s+)?(?:semisweet\s+)?chocolate\s+(?:baking\s+)?(?:chips|morsels)", re.IGNORECASE)
 
+def other_number(name):
+    """The name with its last word turned plural or singular; None when that is not safe to guess."""
+    head,_,word=name.rpartition(' ')
+    if word.endswith(('ss','us','is')) or len(word)<3:return None
+    if word.endswith('ies'):word=word[:-3]+'y'
+    elif word.endswith('oes'):word=word[:-2]
+    elif word.endswith('s'):word=word[:-1]
+    elif re.search(r'[^aeiou]y$',word):word=word[:-1]+'ies'
+    else:word+='s'
+    return f'{head} {word}' if head else word
+
+
 class Catalogue:
     def __init__(self, resources, *, legacy=False):
         self.resources=resources;self.legacy=legacy;self.errors=[]
@@ -281,6 +293,15 @@ class MatchingEngine:
         # Tables without a "chips" record file them as semisweet chocolate; only a miss is retried.
         if result['decision'].get('match') is None and _PLAIN_CHOCOLATE_CHIPS_RE.fullmatch(nm.same_food_name(name).strip()):
             result = self._resolve('semisweet chocolate',region,original)
+        # A record may be filed as "Chives" while the line says "chive"; only a miss is retried, and only for the same food.
+        # A refusal on an ambiguous source label ("Cheese, Feta") is about that label, not about the number.
+        refused = result['decision'].get('match', True) is None and ',' not in name and not result.get('source_description_ambiguous')
+        other = other_number(name) if refused and not re.match(r'no\b',name,re.I) else None  # "no-added-salt" is not salt
+        if other:
+            retried = self._resolve(other,region,original)
+            found = retried['decision'].get('matched_name')
+            if retried['decision'].get('match') is not None and cooked_variant_keeps_food(name, found):
+                result = retried
         current = result.get('source_facts')
         if current and '%' in name and hasattr(self, 'rows'):
             for source in dict.fromkeys([region, 'eu']):

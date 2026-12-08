@@ -35,6 +35,7 @@ from recipe_wrangler.utils.diet_tags import DIET_TAG_NAMES, compute_diet_tags
 from recipe_wrangler.utils.es_recipe_evidence import allergen_filter_values, diet_gating_allergens, recipe_allergen_fields
 from recipe_wrangler.utils.foodon_matching import (
     fetch_label_index,
+    keep_food_groups,
     ingredient_link_batches,
     match_ingredient_to_foodon,
     write_link as write_foodon_link,
@@ -568,7 +569,7 @@ def upsert_recipe_to_neo4j(
                 hit = match_ingredient_to_foodon(ing["name"], label_index)
                 if not hit:
                     continue
-                foodon_id, method, confidence, approximate = hit
+                foodon_id, method, confidence, approximate = keep_food_groups(session, ing["name"], hit)
                 write_foodon_link(
                     session, ing["ingredient_id"], foodon_id,
                     method=method, confidence=confidence, approximate=approximate,

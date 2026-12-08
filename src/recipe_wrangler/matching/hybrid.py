@@ -256,7 +256,9 @@ def assess_compatibility(query: dict, candidate: dict, *, exact_description: boo
         qconcepts={c['term_id'] for f in query['foods'] for c in f.get('concept_candidates',[])}
         cconcepts={c['term_id'] for f in candidate['foods'] for c in f.get('concept_candidates',[])}
         product_terms = {'paste', 'juice', 'stock', 'sauce'}
-        different_product_form = bool((set(qid.split()) ^ set(cid.split())) & product_terms)
+        # "broth" is "stock" everywhere else in identity matching; one spelling must not read as another product.
+        words = lambda text: {'stock' if word == 'broth' else word for word in text.split()}
+        different_product_form = bool((words(qid) ^ words(cid)) & product_terms)
         if len(qconcepts)==1 and qconcepts==cconcepts and not different_product_form:
             record('identity.same_exact_dictionary_concept','agree',qid,cid)
         else:

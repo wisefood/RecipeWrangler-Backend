@@ -2,8 +2,9 @@
 import re
 
 # "Nuts, almonds": the category word adds nothing to the food that follows.
-_DROP = {"nuts", "spices", "seeds", "fish", "beverages", "leavening agents", "crustaceans", "mollusks",
-         "cereals", "candies", "snacks"}
+# "Snacks", "Beverages" and "Cereals" stay: they say the record is a product, not the food itself.
+_DROP = {"nuts", "spices", "seeds", "fish", "leavening agents", "crustaceans", "mollusks",
+         "candies"}
 # "Oil, olive": the category is the head noun of the food.
 _SUFFIX = {"oil": "oil", "cheese": "cheese", "sauce": "sauce", "soup": "soup", "salt": "salt", "sugars": "sugar",
            "syrups": "syrup", "vinegar": "vinegar", "cream": "cream", "milk": "milk", "beans": "beans",
@@ -30,7 +31,8 @@ def natural_food_name(label: str) -> str:
         parts = parts[2:]
     if head[:2] == ["sweetener", "syrup"] and len(head) > 2:
         parts = [f"{head[2]} syrup", *parts[3:]]
-    dropped = len(parts) > 1 and parts[0].casefold() in _DROP
+    dropped = len(parts) > 1 and (parts[0].casefold() in _DROP
+                                 or parts[0].casefold() == "beverages" and parts[1].casefold() in _SUFFIX)  # tea
     if dropped:
         parts = parts[1:]
     if (len(parts) > 1 and parts[0].casefold() in _SUFFIX and len(parts[1].split()) <= 3

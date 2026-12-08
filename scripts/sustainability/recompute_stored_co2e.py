@@ -54,18 +54,21 @@ def search_values(results):
 def update_index(values, index):
     url = os.getenv('ELASTIC_URL', 'http://localhost:9200').rstrip('/')
     auth = ('elastic', os.environ['ELASTIC_PASSWORD'])
-    ids = list(values)
-    updated = missing = 0
+    found = requests.post(f'{url}/{index}/_search', auth=auth, timeout=60,  # documents are keyed by urn; profiles by recipe_id or id
+                          json={'size': 10000, '_source': ['id', 'recipe_id']}).json()['hits']
+    if found['total']['value'] > len(found['hits']):
+        raise RuntimeError('index larger than one page; page through it before updating')
+    docs = {h['_id']: next((values[k] for k in (h['_source'].get('recipe_id'), h['_source'].get('id')) if k in values), None) for h in found['hits']}
+    ids = [i for i, v in docs.items() if v is not None]
+    updated, missing = 0, len(values) - len(ids)
     for start in range(0, len(ids), 500):
-        body = ''.join(json.dumps({'update': {'_id': i}}) + '\n' + json.dumps({'script': {'source': ES_SCRIPT, 'params': {'sust': values[i]}}}) + '\n'
+        body = ''.join(json.dumps({'update': {'_id': i}}) + '\n' + json.dumps({'script': {'source': ES_SCRIPT, 'params': {'sust': docs[i]}}}) + '\n'
                        for i in ids[start:start + 500])
         response = requests.post(f'{url}/{index}/_bulk', data=body, auth=auth, headers={'Content-Type': 'application/x-ndjson'}, timeout=120)
         response.raise_for_status()
         for item in response.json()['items']:
             status = item['update']['status']
-            if status == 404:
-                missing += 1
-            elif status >= 300:
+            if status >= 300:
                 raise RuntimeError(item['update'])
             else:
                 updated += 1

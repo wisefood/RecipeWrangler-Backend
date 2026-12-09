@@ -228,8 +228,8 @@ def display_line(old: str, model_new: str, suggested_new: str, swap: bool, candi
     database name and only the amount or food changes; a cookbook line gets the model's wording, cleaned."""
     if database_style(old, matched_label):
         prefix = QTY_PREFIX.match(old).group(1)
-        if partial and swap and candidate_label and matched_label:  # database-style half-and-half: both halves, each with its own database name
-            return f'{half_amount(prefix)}{matched_label} and {half_amount(prefix)}{candidate_label}'
+        if partial and swap and candidate_label and matched_label:  # database-style half-and-half: both halves, each with its own database name, one per line
+            return f'{half_amount(prefix)}{matched_label}\n{half_amount(prefix)}{candidate_label}'
         if scaled and AMOUNT_TEXT.match(suggested_new):  # low-sodium salt at 75%: the new amount, not the old one
             prefix = AMOUNT_TEXT.match(suggested_new).group(0).strip() + ' '
         line = prefix + candidate_label if swap and candidate_label else suggested_new
@@ -806,6 +806,9 @@ class CappedOpenRouter:
                                                           response_format={'type': 'json_object'}, extra_body={'reasoning': {'enabled': False}})
             usage = getattr(response, 'usage', None)
             entry.update(status='received', usage=usage.model_dump() if hasattr(usage, 'model_dump') else None, finish=response.choices[0].finish_reason)
+            tokens = (getattr(usage, 'prompt_tokens', None), getattr(usage, 'completion_tokens', None))
+            if all(isinstance(t, int) for t in tokens):  # settle the worst-case reservation to the reported usage, so the cap bounds real spend
+                entry['reserved_usd'] = str((Decimal(tokens[0]) * self.rate_in + Decimal(tokens[1]) * self.rate_out) / Decimal(1_000_000))
             if response.choices[0].finish_reason != 'stop':
                 raise ValueError('incomplete_response')
             return response.choices[0].message.content or ''

@@ -118,3 +118,9 @@ def test_get_route_serves_the_stored_row_unless_restrictions_are_sent(monkeypatc
     assert router.stored_adaptation('r1', 'sustainability', 'IE', allergens=[], diet=None)['stored'] is True and not seen
     assert router.stored_adaptation('r1', 'sustainability', 'IE', allergens=['milk'], diet='vegan')['source'] == 'live'
     assert seen == {'a': ['milk'], 'd': 'vegan'}
+
+
+def test_half_lentil_line_is_two_lines_not_one_with_plus():
+    from recipe_wrangler.services.adaptation import sustainability_live as sl
+    assert sl.half_line('650g chicken, diced', 325) == '325g chicken, diced\n325g cooked lentils'
+    assert sl.half_line('2 medium chicken fillets (260g / 9 oz.), diced', 130) == '130g chicken fillets, diced\n130g cooked lentils'

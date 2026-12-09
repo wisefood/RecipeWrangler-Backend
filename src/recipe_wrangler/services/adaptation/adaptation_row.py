@@ -8,6 +8,8 @@ from __future__ import annotations
 import logging
 import threading
 
+from recipe_wrangler.tools import es_recipe_search as es
+
 from .combined_live import WHY as COMBINED_WHY
 from .nutrition_reasons import WHY as NUTRITION_WHY
 from .sustainability_reasons import WHY as SUSTAINABILITY_WHY
@@ -21,8 +23,11 @@ UNKNOWN_COST_REASON = 'The cost of the swap cannot be checked, so it is not sugg
 NOT_CHEAPER_REASON = 'The swap does not make the recipe cheaper, so similar cheaper recipes are listed instead.'
 # swap cost checks each cost option accepts
 COST_ACCEPTS = {'same': ('same', 'lower'), 'cheaper': ('lower',)}
-ALTERNATIVES_REASON = {'already_healthy': 'Already a healthy choice. You might also like these.',
+ALTERNATIVES_REASON = {'serve_with': 'The recipe is unchanged; this food adds what it lacks. You might also like these.',
+                       'already_healthy': 'Already a healthy choice. You might also like these.',
+                       'better_on_both': 'No swap improves both the Nutri-Score and the carbon footprint, but these similar recipes do.',
                        'healthier_alternatives': 'Healthier alternatives to this recipe.'}
+ALREADY_A_REASON = 'This recipe already scores Nutri-Score A, and no swap or similar recipe also lowers its carbon footprint.'
 PENDING_REASON = 'No stored adaptation yet; the live engine is running in the background. Poll this endpoint again.'
 
 # (recipe_id, mode, region, allergens, diet) -> live-engine row, or None while the background run is in flight
@@ -77,6 +82,17 @@ def _pending_row(recipe_id, mode, region):
 
 
 def adaptation_row(recipe_id, mode, region, allergens=(), diet=None, background=None, cost='any', similar_time=False):
+    """A request with no restrictions is answered from the stored `answer` when there is one (scripts/adaptation/precompute_answers.py
+    writes it with `compute_adaptation_row`); every other request, and a recipe without a stored answer, is computed."""
+    if not (allergens or diet or similar_time) and cost == 'any':
+        from recipe_wrangler.repositories.recipe_adaptations import get_answer
+        answer = get_answer(recipe_id, mode, str(region).upper())
+        if answer:
+            return answer
+    return compute_adaptation_row(recipe_id, mode, region, allergens, diet, background, cost, similar_time)
+
+
+def compute_adaptation_row(recipe_id, mode, region, allergens=(), diet=None, background=None, cost='any', similar_time=False):
     """The adaptation row under the user's options. A swap never changes cooking time. With `cost='same'` it is offered only when it is known
     not to raise the cost category; with `cost='cheaper'` only when it is known to lower the category or the price per serving visibly.
     Without a usable swap, `alternatives` lists similar recipes under the same options. An answer that only adds a food beside the recipe
@@ -97,12 +113,14 @@ def adaptation_row(recipe_id, mode, region, allergens=(), diet=None, background=
                             'same': ('not_cheaper', NOT_CHEAPER_REASON)}[check]
             row.update(status='no_suggestion', is_adapted=False, adapted=None, swap=None, benefit=None,
                        reason_code=code, reason=reason)
-    if row['status'] == 'adapted' and not _addition_only(row):
+    if row['status'] == 'adapted' and not _addition_only(row) and not _one_goal(row):
         return _with_nutrients(row)
     try:
         doc = fallback.recipe_doc(recipe_id)
         if doc is not None:
             row['alternatives'] = fallback.similar_recipes(recipe_id, doc, mode, region, allergens, diet, cost, similar_time)
+            if mode == 'combined' and row['status'] != 'adapted' and not row['alternatives'] and doc.get(f'nutri_score_{es._resolve_region(region)}') == 'A':
+                row.update(reason_code='already_healthy', reason=ALREADY_A_REASON)
     except Exception:  # the search index being down must not lose the answer
         logger.exception('similar recipes unavailable for %s', recipe_id)
     if row['status'] != 'adapted':
@@ -120,13 +138,34 @@ def _with_nutrients(row):
 
 
 def _alternatives_instead(row):
-    """An added side leaves the recipe as it was, so similar recipes are the one answer; the wording depends on the recipe's own grade."""
+    """An added side leaves the recipe as it was, so the recipe is not adapted: `serve_with` says what to serve with it and why, and similar
+    recipes stay beside it. Without a stored addition (an old row) only the wording of the similar recipes applies."""
     healthy = str((row.get('provenance') or {}).get('grade_before')).endswith('A')
     code = 'already_healthy' if healthy else 'healthier_alternatives'
+    if _one_goal(row):  # a swap that fixes one goal only gives way to similar recipes that improve both
+        code = 'better_on_both'
+    serve = _serve_with(row)
+    if serve:
+        code = 'serve_with'
     row = dict(row, status='no_suggestion', is_adapted=False, original=None, adapted=None, swap=None, benefit=None,
-               reason_code=code, reason=ALTERNATIVES_REASON[code])
+               reason_code=code, reason=ALTERNATIVES_REASON[code], **({'serve_with': serve} if serve else {}))
     row.pop('cost_check', None)
     return row
+
+
+def _serve_with(row):
+    """The added food of an addition-only row, with the sentence code wrote for it (what it adds, which gap it fills)."""
+    changes = row.get('swap') or []
+    change = next((c for c in ([changes] if isinstance(changes, dict) else changes) if 'addition' in c or str(c.get('category')).startswith('add_')), None)
+    if change is None:
+        return None
+    benefit = row.get('benefit') or {}
+    return {'food': change.get('addition') or change.get('candidate_label'), 'grams_per_serving': change.get('grams_per_serving'),
+            'gap': str(change.get('category') or '').removeprefix('add_') or None, 'explanation': benefit.get('tip'), 'note': (benefit.get('notes') or [None])[0]}
+
+
+def _one_goal(row):
+    return bool((row.get('benefit') or {}).get('one_goal'))
 
 
 def _addition_only(row):

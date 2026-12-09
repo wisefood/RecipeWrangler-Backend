@@ -6,10 +6,11 @@ OK = dict(letter_before='C', letter_after='B', points_before=8, points_after=2, 
 def test_boundaries_pass():
     assert passes(**OK)
     assert passes(**{**OK, 'letter_after': 'C', 'points_after': 5})
+    assert passes(**{**OK, 'letter_after': 'C', 'points_after': 7})  # same letter, one point better
 
 
 def test_each_rule_fails():
-    for change in ({'letter_after': 'C', 'points_after': 6}, {'co2_after': 0.91}, {'kcal_after': 501},
+    for change in ({'letter_after': 'C', 'points_after': 8}, {'letter_after': 'C', 'points_after': 10}, {'letter_after': 'D', 'points_after': 12}, {'co2_after': 0.91}, {'kcal_after': 501},
                    {'co2_before': None}, {'co2_before': 0.0, 'co2_after': 0.0}, {'kcal_after': None}):
         assert not passes(**{**OK, **change}), change
 
@@ -70,7 +71,7 @@ def test_same_line_never_paired():
 
 
 def test_nothing_passes_and_bad_values_dropped():
-    assert run([], [swap(1, .3)], {}) is None
+    assert run([], [swap(1, .3)], {(1,): 10}) is None
     assert run([], [swap(1, .3, {**GOOD, 'sodium_mg': None})], {(1,): 2}) is None
 
 
@@ -81,3 +82,17 @@ def test_missing_co2_factor():
 def test_merge_rule_label_is_not_nutrition_content():
     from recipe_wrangler.services.adaptation.comparison_store import _without_rules
     assert _without_rules({'source': {'merge_rule': 'efsa_value_if_present_else_native', 'dataset': 'nevo'}}) == {'source': {'dataset': 'nevo'}}
+
+
+def test_one_goal_fix_for_a_recipe_cuts_co2_and_keeps_the_score():
+    from recipe_wrangler.services.adaptation.combined import passes_one_goal as p
+    a = dict(letter_before='A', letter_after='A', points_before=-2, points_after=-2, co2_before=1.0, co2_after=0.9, kcal_before=400, kcal_after=400)
+    assert p(**a)
+    assert not p(**{**a, 'points_after': -1}) and not p(**{**a, 'co2_after': 0.91}) and not p(**{**a, 'letter_after': 'B'})
+
+
+def test_one_goal_fix_below_a_gains_points_and_does_not_raise_co2():
+    from recipe_wrangler.services.adaptation.combined import passes_one_goal as p
+    c = dict(letter_before='C', letter_after='C', points_before=8, points_after=7, co2_before=1.0, co2_after=1.0, kcal_before=400, kcal_after=400)
+    assert p(**c)
+    assert not p(**{**c, 'points_after': 8}) and not p(**{**c, 'co2_after': 1.01}) and not p(**{**c, 'kcal_after': 501})

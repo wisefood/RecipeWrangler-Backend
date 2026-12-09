@@ -263,3 +263,24 @@ def latest_profile(recipe_id: str, source: str) -> dict | None:
             AND release_id IS NOT NULL ORDER BY created_at DESC,run_id DESC LIMIT 1'''),
             {'id':recipe_id,'source':source}).mappings().first()
     return dict(row) if row else None
+
+
+def cached_candidate_match(release_id: str, nutrition_source: str, name: str):
+    """(found, detail) from matching_candidate_cache; a missing table reads as a miss."""
+    try:
+        with get_engine().connect() as c:
+            row = c.execute(text('SELECT detail FROM public.matching_candidate_cache WHERE release_id=:r '
+                'AND nutrition_source=:s AND name=:n'), {'r': release_id, 's': nutrition_source, 'n': name}).first()
+    except Exception:
+        return False, None
+    return (True, row[0]) if row else (False, None)
+
+
+def store_candidate_match(release_id: str, nutrition_source: str, name: str, detail: dict | None) -> None:
+    try:
+        with get_engine().begin() as c:
+            c.execute(text('INSERT INTO public.matching_candidate_cache (release_id,nutrition_source,name,detail) '
+                'VALUES (:r,:s,:n,CAST(:d AS jsonb)) ON CONFLICT DO NOTHING'),
+                {'r': release_id, 's': nutrition_source, 'n': name, 'd': json.dumps(detail)})
+    except Exception:
+        pass

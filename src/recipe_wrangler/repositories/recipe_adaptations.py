@@ -28,3 +28,21 @@ def get_any_adaptation(recipe_id: str, mode: str) -> dict | None:
     with get_engine().connect() as conn:
         row = conn.execute(_SQL_ANY_REGION, {"recipe_id": recipe_id, "mode": mode}).mappings().first()
     return dict(row) if row else None
+
+
+def get_answer(recipe_id: str, mode: str, region: str) -> dict | None:
+    """The precomputed answer to an unrestricted request; None when absent or the column is not migrated yet."""
+    try:
+        with get_engine().connect() as conn:
+            row = conn.execute(text("SELECT answer FROM recipe_adaptations WHERE recipe_id = :r AND mode = :m AND region = :g"),
+                               {"r": recipe_id, "m": mode, "g": region}).first()
+    except Exception:
+        return None
+    return row[0] if row else None
+
+
+def set_answer(recipe_id: str, mode: str, region: str, answer: dict) -> None:
+    import json
+    with get_engine().begin() as conn:
+        conn.execute(text("UPDATE recipe_adaptations SET answer = CAST(:a AS jsonb) WHERE recipe_id = :r AND mode = :m AND region = :g"),
+                     {"a": json.dumps(answer), "r": recipe_id, "m": mode, "g": region})

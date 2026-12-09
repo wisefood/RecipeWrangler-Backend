@@ -20,3 +20,14 @@ def test_stored_rewrite_answers_a_restricted_request_only_when_it_passes(monkeyp
     assert A._swap_row('r', 'sustainability', 'IE', ('nuts',), None, None)['checked']
     monkeypatch.setattr(N, 'restrict_stored_row', lambda row, *a: dict(row, status='no_suggestion'))
     assert A._swap_row('r', 'sustainability', 'IE', ('nuts',), None, None)['reason_code'] == 'live'
+
+
+def test_unrestricted_request_reads_the_stored_answer_and_restricted_ones_compute(monkeypatch):
+    from recipe_wrangler.repositories import recipe_adaptations as repo
+    monkeypatch.setattr(repo, "get_answer", lambda *a: {"status": "no_suggestion", "alternatives": [{"recipe_id": "x"}]})
+    monkeypatch.setattr(ar, "compute_adaptation_row", lambda *a: {"status": "computed"})
+    assert ar.adaptation_row("r", "nutrition", "ie")["alternatives"] == [{"recipe_id": "x"}]
+    for kw in ({"allergens": ["nuts"]}, {"diet": "vegan"}, {"cost": "same"}, {"similar_time": True}):
+        assert ar.adaptation_row("r", "nutrition", "IE", **kw)["status"] == "computed"
+    monkeypatch.setattr(repo, "get_answer", lambda *a: None)
+    assert ar.adaptation_row("r", "nutrition", "IE")["status"] == "computed"

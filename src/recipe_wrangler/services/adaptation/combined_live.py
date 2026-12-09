@@ -1,6 +1,8 @@
 """`mode=combined` on one recipe: one change set that improves Nutri-Score and CO2e together, from the candidates of both engines."""
 from __future__ import annotations
 
+import re
+
 from . import nutrition_adaptation as na
 from . import sustainability_adaptation as sa
 from . import sustainability_live as sl
@@ -26,39 +28,67 @@ def _change(c):
         return c
     return {'position': c['position'], 'operation': 'SWAP_FOOD', 'category': 'co2_swap', 'source_line': c['source_line'],
             'matched_label': c['from_label'], 'candidate_label': sl.cook_label(c['to_label'], c['source_line']), 'record_label': c['to_label'],
-            'half': c['partial'],
             'weight_before_g': c['weight_before_g'], 'weight_after_g': c['weight_after_g']}
 
 
+FRIENDLY = {  # swap category -> what a cook calls the new food
+    'low_sodium_salt': 'low-sodium salt', 'protein_swap': 'turkey breast', 'wholemeal_pasta': 'wholewheat pasta',
+    'canned_chickpeas_to_cooked': 'cooked chickpeas', 'canned_beans_to_cooked': 'cooked beans', 'brown_rice': 'brown rice',
+    'butter_to_oil_for_frying': 'rapeseed oil', 'wholemeal_bread': 'wholemeal bread', 'light_coconut_milk': 'light coconut milk',
+    'reduced_salt_stock': 'reduced-salt stock',
+}
+DESCRIPTOR = {'lower-salt': 'reduced-salt', 'lower-fat': 'reduced-fat', 'wholegrain': 'wholegrain'}
+ADJECTIVES = r'(wholegrain|wholewheat|wholemeal|brown|skimmed|semi-skimmed|whole|light)'
+
+
+def _name(c):
+    """The new food as a cook says it, never the composition-table label ('Rice, brown, basmati, raw')."""
+    category, label = c.get('category') or '', c.get('candidate_label') or ''
+    if category in FRIENDLY:
+        return FRIENDLY[category]
+    if category.startswith('descriptor_'):
+        food = re.sub(r'\([^)]*\)', '', c.get('matched_label') or 'version').split(',')[0].strip().lower()
+        return f"{'low-sodium' if 'low sodium' in label.lower() else DESCRIPTOR.get(category[11:], category[11:])} {food}"
+    name = na.cook_name(sl.cook_label(label, ''))  # the cook names the sustainability engine already uses ('mozzarella', 'chicken')
+    m = re.fullmatch(rf'(.+?),? {ADJECTIVES}(?:,.*)?|(.+?) {ADJECTIVES}', name)
+    return f'{m[2] or m[4]} {m[1] or m[3]}' if m else name
+
+
 def _new_line(text, change):
-    label, weight = na.cook_name(change.get('candidate_label')), change.get('weight_after_g')
-    if change.get('half') or change.get('category') == 'half_wholemeal_flour':
-        return f'{text}  →  replace half with {label}'
+    label, weight = _name(change), change.get('weight_after_g')
     if label and change.get('operation') != 'REDUCE_AMOUNT':
-        return f'{text}  →  use {label}'
-    return f'{text}  →  use {round(weight)} g' if isinstance(weight, (int, float)) else f'{text}  →  use less'
+        return f'Use {label} instead of {text}'
+    return f'{text} (use {round(weight)} g)' if isinstance(weight, (int, float)) else text
 
 
 def _old_food(c):
+    if c.get('category') == 'reduced_salt_stock':
+        return 'stock cube'
+    if str(c.get('category')).startswith('canned_'):
+        return 'tinned ' + FRIENDLY[c['category']].removeprefix('cooked ')
     m = sl.OLD_FOODS.search((c.get('source_line') or '') + ' ' + (c.get('matched_label') or ''))
     return m.group(1).lower() if m else sl.L.food_word(c.get('source_line') or c.get('matched_label') or '')
 
 
-def _tip(changes, best):
+def _tip(changes, best, one_goal=False):
     """What changes and by how much, in one sentence of code (the model is never involved)."""
     parts = []
     for c in changes:
         old = _old_food(c)
-        new = na.cook_name(c.get('candidate_label'))
-        parts.append(f'half of the {old} with {new}' if c.get('half') or c.get('category') == 'half_wholemeal_flour'
-                     else f'less {old}' if c.get('operation') == 'REDUCE_AMOUNT' else f'the {old} with {new}' if new else f'the {old}')
+        new = _name(c) if c.get('candidate_label') else ''
+        parts.append(f'less {old}' if c.get('operation') == 'REDUCE_AMOUNT' else f'the {old} with {new}' if new else f'the {old}')
     verb = 'We use ' if all(p.startswith('less') for p in parts) else 'We replace '
     grade = (f"improves from {best['grade_before']} to {best['grade_after']}" if best['grade_after'] != best['grade_before']
-             else f"improves by {best['points_gained']} points")
-    return f"{verb}{' and '.join(parts)}: the Nutri-Score {grade} and the footprint falls by {round(-best['co2_change_pct'])}% (CO2e per serving)."
+             else f"improves by {best['points_gained']} point{'s' * (best['points_gained'] > 1)}")
+    cut = round(-best['co2_change_pct'])
+    if one_goal and best['goal'] == 'sustainability':
+        return f"{verb}{' and '.join(parts)}: the footprint falls by {cut}% (CO2e per serving) and the Nutri-Score stays A."
+    if one_goal:
+        return f"{verb}{' and '.join(parts)}: the Nutri-Score {grade}" + (f' and the footprint falls by {cut}% (CO2e per serving).' if cut > 0 else ' and the footprint does not rise.')
+    return f"{verb}{' and '.join(parts)}: the Nutri-Score {grade} and the footprint falls by {cut}% (CO2e per serving)."
 
 
-def build_row(recipe_id, region, title, lines, steps, best):
+def build_row(recipe_id, region, title, lines, steps, best, one_goal=False):
     """lines: {position: original text}; best: the choice of `combined.substitute`."""
     changes = [_change(c) for c in best['changes']]
     adapted, changed = dict(lines), []
@@ -71,8 +101,8 @@ def build_row(recipe_id, region, title, lines, steps, best):
     return _row(recipe_id, region, 'adapted', swap=changes,
                 original=dict(title=title, lines=list(lines.values()), steps=steps),
                 adapted=dict(title=title, lines=list(adapted.values()), steps=steps, changed_positions=sorted(order.index(p) for p in changed)),
-                benefit=dict(facet='combined', tip=_tip(changes, best), tip_source='code',
-                             swap=[{'from': _old_food(c), 'to': na.cook_name(c.get('candidate_label'))} for c in changes if c.get('candidate_label')],
+                benefit=dict(facet='combined', tip=_tip(changes, best, one_goal), tip_source='code', **({'one_goal': best['goal']} if one_goal else {}),
+                             swap=[{'from': _old_food(c), 'to': _name(c)} for c in changes if c.get('candidate_label')],
                              metric={k: best[k] for k in ('grade_before', 'grade_after', 'points_gained', 'co2_change_pct', 'kcal_change')}))
 
 
@@ -124,6 +154,9 @@ def adapt_active_recipe(recipe_id, region, allergens=(), diet=None):
         factors[i.position] = (weight, sl.item_factor_for(i.name or i.original_text or '', weight, source, label, candidate_id)[0])
     best = substitute(nutrition['candidate_pack'], green.get('candidates', []), evaluator['evaluate'], factors,
                       {r['candidate_id']: r['v'] for r in records}, sl.label_factor_for, green['co2_total'], snapshot.serves or 1)
+    one_goal = best is None  # nothing improves both: fix the weak goal alone
+    best = best or substitute(nutrition['candidate_pack'], green.get('candidates', []), evaluator['evaluate'], factors,
+                              {r['candidate_id']: r['v'] for r in records}, sl.label_factor_for, green['co2_total'], snapshot.serves or 1, one_goal=True)
     if best is None:
         return _row(recipe_id, region, 'no_suggestion', 'no_option_for_both')
-    return build_row(recipe_id, region, title, texts, [STEP_NUMBER.sub('', s) for s in flat_steps(recipe.get('instructions'))], best)
+    return build_row(recipe_id, region, title, texts, [STEP_NUMBER.sub('', s) for s in flat_steps(recipe.get('instructions'))], best, one_goal)

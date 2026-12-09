@@ -27,7 +27,7 @@ def _search(body):
 
 def recipe_doc(recipe_id):
     hits = _search({'size': 1, 'query': {'term': {'recipe_id': recipe_id}},
-                    '_source': ['title', 'course_types', 'duration', 'cost_category', 'sust_per_serving', 'serves', 'nutri_points_*']})
+                    '_source': ['title', 'course_types', 'duration', 'cost_category', 'sust_per_serving', 'serves', 'nutri_points_*', 'nutri_score_*']})
     return hits[0]['_source'] if hits else None
 
 
@@ -170,4 +170,36 @@ def similar_recipes(recipe_id, doc, mode, region, allergens=(), diet=None, cost=
     found = _same_dish(doc, [h['_source'] for h in _search(body)])
     if mode == 'combined':
         found = _within_calories(recipe_id, region_code, found)
-    return _with_nutrients(found[:limit], region_code) if found else []
+    if not found:
+        return []
+    original, *found = _with_nutrients([{'recipe_id': recipe_id}] + found[:limit], region_code)
+    return [dict(r, note=_note(doc, original.get('nutrients_per_serving'), r, region, mode)) for r in found]
+
+
+# nutrient, wording, +1 when more is better; a note names at most two changes of 15% or more
+NOTE_NUTRIENTS = (('saturated_fat_g', 'saturated fat', -1), ('sugar_g', 'sugar', -1), ('sodium_mg', 'sodium', -1),
+                  ('energy_kcal', 'calories', -1), ('fibre_g', 'fibre', 1), ('protein_g', 'protein', 1))
+NOTE_MIN_CHANGE = 0.15
+
+
+def _note(doc, before, alt, region, mode):
+    """One sentence, written in code from the stored numbers, on why this similar recipe is better than the original."""
+    parts = []
+    if mode in ('nutrition', 'combined'):
+        grade, grade_alt = doc.get(f'nutri_score_{region}'), alt.get(f'nutri_score_{region}')
+        if grade and grade_alt:
+            parts.append(f'Nutri-Score {grade} to {grade_alt}' if grade != grade_alt else f'Also Nutri-Score {grade_alt}')
+        after, changes = alt.get('nutrients_per_serving') or {}, []
+        for key, name, good in NOTE_NUTRIENTS:
+            if before and before.get(key) and after.get(key) is not None:
+                change = (after[key] - before[key]) / before[key] * good
+                if change >= NOTE_MIN_CHANGE:
+                    ratio = after[key] / before[key]
+                    changes.append((change, f'about {round(ratio)} times the {name}' if good > 0 and ratio >= 2.5
+                                    else f"{round(change * 100)}% {'more' if good > 0 else 'less'} {name}"))
+        parts += [text for _, text in sorted(changes, reverse=True)[:2]]
+    if mode in ('sustainability', 'combined') and doc.get('sust_per_serving') and alt.get('sust_per_serving') is not None:
+        cut = 1 - alt['sust_per_serving'] / doc['sust_per_serving']
+        if cut > 0:
+            parts.append(f'Reduces CO2e by {round(cut * 100)}% per serving ({alt["sust_per_serving"]:.2f} vs {doc["sust_per_serving"]:.2f} kg)')
+    return ', '.join(parts) + '.' if parts else None

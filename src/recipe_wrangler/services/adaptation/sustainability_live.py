@@ -104,14 +104,15 @@ def cook_label(label, source_line):
 
 
 def half_line(old, weight_after_g):
-    """Half the meat stays, the same weight of cooked lentils is added: '225g chicken fillets, diced, plus 225g cooked lentils'."""
+    """Half the meat stays, the same weight of cooked lentils is added, as two lines in one entry ('225g chicken fillets, diced\\n225g cooked lentils'):
+    a parser merges 'and'/'plus' lines into one food."""
     lead = L.QTY_PREFIX.match(old).group(1)
     rest = re.sub(r'\([^)]*\)', '', old[len(lead):])
     rest = re.sub(r'^\s*/\s*[\d.,½¼¾⅓⅔ ]+\s*(oz|lb|lbs|g)\.?\s*(of\s+)?', '', rest)  # the second unit of '500g / 17 1/2 oz.' would go stale
     rest = re.sub(r'^\s*(of\s+)?((small|medium|large)\s+)?', '', rest.strip(), flags=re.I)
     rest = re.sub(r'\s+,', ',', re.sub(r'\s+', ' ', rest)).strip(' ,.')
     g = f'{max(5, round(weight_after_g / 5) * 5)}g'
-    return f'{g} {rest}, plus {g} cooked lentils'
+    return f'{g} {rest}\n{g} cooked lentils'
 
 
 def co2_sentence(change, before, after):

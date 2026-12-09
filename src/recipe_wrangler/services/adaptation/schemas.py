@@ -305,5 +305,7 @@ class AdaptationResponse(BaseModel):
     provenance: dict | None = None
     nutrients_per_serving: dict | None = Field(None, description="{before, after} of the adapted recipe; null when it cannot be recalculated.")
     nutri_score: dict | None = Field(None, description="{before, after} letters; after is null when a food is only added beside the recipe.")
+    serve_with: dict | None = Field(None, description="{food, grams_per_serving, gap, explanation, note}: the recipe is unchanged and this food "
+                                    "adds what it lacks (fibre, protein or fruit and vegetables); status is no_suggestion, reason_code serve_with.")
     alternatives: list[dict] | None = Field(None, description="Similar recipes that do better on the goal, each with its nutrients_per_serving: "
                                             "when there is no usable swap.")

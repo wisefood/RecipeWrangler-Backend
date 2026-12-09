@@ -42,7 +42,7 @@ NUMERIC = re.compile(r'(\d|½|¼|¾|⅓|⅔|\bone\b|\btwo\b|\bthree\b|\bhalf\b)'
 # category: (label regex, source-line regex, reduction fraction, reason)
 # Owner, 12 Nov: no cuts of salt, cheese, cream or processed meat; those get swaps instead (nutrition_swap_rules: lower-fat cheese,
 # half-fat creme fraiche, lean bacon, light spread, low-sodium salt). Owner, 16 Nov: oil and butter/margarine may be cut by a quarter.
-AMOUNT_RULES = [
+REMOVED_AMOUNT_RULES = [
     ('sugar', r'^(\w+\s+)?(sugar|honey|syrup|golden syrup|maple syrup|treacle|caster sugar|brown sugar|icing sugar|demerara)\b',
      r'\b(sugar(?! ?snap)|honey|syrup|treacle)\b', 0.25,
      'use a quarter less sugar/honey; sweetness and texture stay recognisable'),
@@ -62,6 +62,8 @@ AMOUNT_RULES = [
      r'\b(soy sauce|fish sauce|stock cube|bouillon|gravy granules|stock powder|cube)\b', 0.33,
      'use a third less of the salty seasoning (stock cube/soy/fish sauce)'),
 ]
+# Owner, 9 Dec: no 'use less' suggestions (a quarter less oil barely moves the Nutri-Score); the old rules stay above for reference.
+AMOUNT_RULES = []
 
 # Known matcher pitfalls: (source pattern, matched-label pattern that contradicts it)
 PITFALLS = [
@@ -570,7 +572,7 @@ def change_candidates(case, snapshot, profile, recipe, records, more_veg=False):
                 skip.append('role_mismatch:' + rule['name'] + '_not_suitable_in_this_dish')
             if re.search(swap_rules.ALREADY, line, re.I):
                 skip.append('repairs_baseline_only:source_line_already_asks_for_this')
-            if rule['name'] == 'half_wholemeal_flour' and item.quantity.weight_g < 0.15 * context.total_weight_g:
+            if rule['name'] == 'wholemeal_flour' and item.quantity.weight_g < 0.15 * context.total_weight_g:
                 skip.append('role_mismatch:flour_not_a_main_ingredient')
             if rule['name'] == 'low_sodium_salt' and (not NUMERIC.search(line) or re.search(r'\b(to taste|pinch|dash|season\w*|optional|to serve)\b', line, re.I)):
                 skip.append('amount_not_explicitly_measured')
@@ -585,10 +587,7 @@ def change_candidates(case, snapshot, profile, recipe, records, more_veg=False):
                     continue  # e.g. no light sour cream record: try yogurt next
                 break
             w = item.quantity.weight_g
-            if rule['name'] == 'half_wholemeal_flour':
-                edit = {item.position: [(w * 0.5, None), (w * 0.5, target['v'])]}
-            else:
-                edit = {item.position: [(w * rule['mass_factor'], target['v'])]}
+            edit = {item.position: [(w * rule['mass_factor'], target['v'])]}
             record.update(candidate_label=target['label'], candidate_id=target['candidate_id'], candidate_collection=target['collection'],
                           candidate_dataset=target['dataset'], weight_after_g=round(w * rule['mass_factor'], 2), reason=rule['reason'], tip=swap_rules.TIPS.get(rule['name']), changes_dish_identity=True if rule['name'] in swap_rules.CROSS_TYPE else None,
                           per_100g={'from': {k: round(per100[k], 3) for k in GUARDED},
@@ -912,7 +911,7 @@ def compact(ps):
 
 
 # Swaps where mass_factor is the SHARE replaced, not an amount cut: half the flour becomes wholemeal, the total stays the same.
-PARTIAL_SWAPS = {'half_wholemeal_flour'}
+PARTIAL_SWAPS = set()  # Owner, 9 Dec: flour is replaced whole, not half; stored rows of the old half rule keep their category
 
 
 def describe_change(c):
@@ -1114,7 +1113,7 @@ UNICODE = {'½': Fraction(1, 2), '¼': Fraction(1, 4), '¾': Fraction(3, 4), '�
 AMOUNT = re.compile(r'^\s*(?P<num>(\d+[.,]\d+|\d+\s*[½¼¾⅓⅔]|\d+/\d+|\d+|[½¼¾⅓⅔]))')
 NAMES = {
     'wholemeal_pasta': 'wholemeal pasta', 'brown_rice': 'brown rice', 'wholemeal_bread': 'wholemeal bread',
-    'half_wholemeal_flour': 'half white, half wholemeal flour', 'wholewheat_couscous': 'wholewheat couscous',
+    'wholemeal_flour': 'wholemeal flour', 'half_wholemeal_flour': 'half white, half wholemeal flour', 'wholewheat_couscous': 'wholewheat couscous',
     'cream_to_reduced_creme_fraiche': 'reduced-fat crème fraîche', 'sour_cream_to_yogurt': 'plain low-fat yogurt',
     'semi_skimmed_milk': 'semi-skimmed milk', 'reduced_fat_cheddar': 'reduced-fat cheddar', 'light_mozzarella': 'light mozzarella',
     'light_cream_cheese': 'light cream cheese', 'lean_beef_mince': 'lean beef mince (5% fat)', 'reduced_fat_mayo': 'reduced-fat mayonnaise',

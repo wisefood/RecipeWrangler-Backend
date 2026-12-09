@@ -132,6 +132,7 @@ def food_part_composition_records(release_id: str, region_collection: str, *, da
             AND c.collection IN ('nutritional_ingredients_eu', :regional)
             AND c.annotation->'source'->>'dataset'=:dataset
             AND c.annotation->'source'->>'release'=:version
+            AND COALESCE(c.annotation->'text_annotation'->'facets'->>'base_identity', c.annotation->'text_annotation'->>'main_ingredient')=:identity  -- the same expression as index matching_compositions_identity
             AND c.annotation->'text_annotation'->'facets'->>'base_identity'=:identity
             AND (c.annotation->'text_annotation'->'facets'->>'biological_source'=:biological
                 OR COALESCE(c.annotation->'text_annotation'->'facets'->>'biological_source','') IN ('','unknown'))

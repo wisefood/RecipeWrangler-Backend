@@ -113,6 +113,7 @@ def nutritional_variant_records(snapshot: ComparisonSnapshot, position: int, met
             AND c.collection IN ('nutritional_ingredients_eu', :regional)
             AND (CAST(:other_sources AS boolean) OR (c.annotation->'source'->>'dataset'=:dataset
                 AND c.annotation->'source'->>'release'=:version))
+            AND COALESCE(c.annotation->'text_annotation'->'facets'->>'base_identity', c.annotation->'text_annotation'->>'main_ingredient')=:identity  -- the same expression as index matching_compositions_identity
             AND c.annotation->'text_annotation'->'facets'->>'base_identity'=:identity
             AND (c.annotation->'text_annotation'->'facets'->>:facet=ANY(:values)
                 OR (:identity='butter' AND :facet='fat_level' AND c.candidate->>'document' ~* '\mlight\M'))

@@ -63,3 +63,16 @@ def test_combined_row_has_a_code_written_tip_and_cook_names():
 
 def test_pending_row_says_when_to_poll_again():
     assert rows._pending_row('r', 'combined', 'IE')['retry_after_seconds'] == rows.RETRY_AFTER_SECONDS
+
+
+def test_identity_queries_use_the_indexed_expression():
+    """The identity index is on COALESCE(base_identity, main_ingredient); a filter on base_identity alone cannot use it (267 ms instead of 2 ms)."""
+    import inspect
+    import re
+
+    from recipe_wrangler.repositories import matching_store
+    from recipe_wrangler.services.adaptation import nutritional_variants
+    norm = lambda s: re.sub(r"\s+", "", s)  # noqa: E731
+    indexed = norm("COALESCE(c.annotation->'text_annotation'->'facets'->>'base_identity', c.annotation->'text_annotation'->>'main_ingredient')=:identity")
+    for source in (inspect.getsource(nutritional_variants.nutritional_variant_records), inspect.getsource(matching_store.food_part_composition_records)):
+        assert indexed in norm(source)

@@ -25,17 +25,37 @@ def _change(c):
     if 'to_label' not in c:
         return c
     return {'position': c['position'], 'operation': 'SWAP_FOOD', 'category': 'co2_swap', 'source_line': c['source_line'],
-            'matched_label': c['from_label'], 'candidate_label': c['to_label'], 'half': c['partial'],
+            'matched_label': c['from_label'], 'candidate_label': sl.cook_label(c['to_label'], c['source_line']), 'record_label': c['to_label'],
+            'half': c['partial'],
             'weight_before_g': c['weight_before_g'], 'weight_after_g': c['weight_after_g']}
 
 
 def _new_line(text, change):
-    label, weight = change.get('candidate_label'), change.get('weight_after_g')
+    label, weight = na.cook_name(change.get('candidate_label')), change.get('weight_after_g')
     if change.get('half') or change.get('category') == 'half_wholemeal_flour':
         return f'{text}  →  replace half with {label}'
     if label and change.get('operation') != 'REDUCE_AMOUNT':
         return f'{text}  →  use {label}'
     return f'{text}  →  use {round(weight)} g' if isinstance(weight, (int, float)) else f'{text}  →  use less'
+
+
+def _old_food(c):
+    m = sl.OLD_FOODS.search((c.get('source_line') or '') + ' ' + (c.get('matched_label') or ''))
+    return m.group(1).lower() if m else sl.L.food_word(c.get('source_line') or c.get('matched_label') or '')
+
+
+def _tip(changes, best):
+    """What changes and by how much, in one sentence of code (the model is never involved)."""
+    parts = []
+    for c in changes:
+        old = _old_food(c)
+        new = na.cook_name(c.get('candidate_label'))
+        parts.append(f'half of the {old} with {new}' if c.get('half') or c.get('category') == 'half_wholemeal_flour'
+                     else f'less {old}' if c.get('operation') == 'REDUCE_AMOUNT' else f'the {old} with {new}' if new else f'the {old}')
+    verb = 'We use ' if all(p.startswith('less') for p in parts) else 'We replace '
+    grade = (f"improves from {best['grade_before']} to {best['grade_after']}" if best['grade_after'] != best['grade_before']
+             else f"improves by {best['points_gained']} points")
+    return f"{verb}{' and '.join(parts)}: the Nutri-Score {grade} and the footprint falls by {round(-best['co2_change_pct'])}% (CO2e per serving)."
 
 
 def build_row(recipe_id, region, title, lines, steps, best):
@@ -51,7 +71,9 @@ def build_row(recipe_id, region, title, lines, steps, best):
     return _row(recipe_id, region, 'adapted', swap=changes,
                 original=dict(title=title, lines=list(lines.values()), steps=steps),
                 adapted=dict(title=title, lines=list(adapted.values()), steps=steps, changed_positions=sorted(order.index(p) for p in changed)),
-                benefit=dict(facet='combined', metric={k: best[k] for k in ('grade_before', 'grade_after', 'points_gained', 'co2_change_pct', 'kcal_change')}))
+                benefit=dict(facet='combined', tip=_tip(changes, best), tip_source='code',
+                             swap=[{'from': _old_food(c), 'to': na.cook_name(c.get('candidate_label'))} for c in changes if c.get('candidate_label')],
+                             metric={k: best[k] for k in ('grade_before', 'grade_after', 'points_gained', 'co2_change_pct', 'kcal_change')}))
 
 
 def adapt_active_recipe(recipe_id, region, allergens=(), diet=None):

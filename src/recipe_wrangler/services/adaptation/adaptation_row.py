@@ -15,6 +15,7 @@ from .sustainability_reasons import WHY as SUSTAINABILITY_WHY
 logger = logging.getLogger(__name__)
 
 PENDING = 'pending'
+RETRY_AFTER_SECONDS = 10  # live engines take 5 to 60 s; the client polls again after this
 CHANGES_COST_REASON = 'The swap would move the recipe to a higher cost category, so similar recipes are listed instead.'
 UNKNOWN_COST_REASON = 'The cost of the swap cannot be checked, so it is not suggested.'
 NOT_CHEAPER_REASON = 'The swap does not make the recipe cheaper, so similar cheaper recipes are listed instead.'
@@ -71,7 +72,7 @@ def _run_live_and_remember(recipe_id, mode, region, allergens, diet):
 
 def _pending_row(recipe_id, mode, region):
     return dict(recipe_id=recipe_id, mode=mode, region=region, version='live', status=PENDING, is_adapted=False,
-                reason_code=PENDING, reason=PENDING_REASON, original=None, adapted=None, swap=None, benefit=None,
+                reason_code=PENDING, reason=PENDING_REASON, retry_after_seconds=RETRY_AFTER_SECONDS, original=None, adapted=None, swap=None, benefit=None,
                 provenance={'source': 'live'})
 
 

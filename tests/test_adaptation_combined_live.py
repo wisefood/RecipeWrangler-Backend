@@ -9,9 +9,9 @@ BEST = {'changes': [{'position': 0, 'to_label': 'lentils', 'from_label': 'beef m
 def test_row_describes_both_changes():
     row = combined_live.build_row('r', 'IE', 'Stew', {0: '400g beef', 1: 'carrot', 2: '5g salt'}, ['Cook.'], BEST)
     assert row['status'] == 'adapted' and row['mode'] == 'combined'
-    assert row['adapted']['lines'] == ['400g beef  →  replace half with lentils', 'carrot', '5g salt  →  use 2 g']
+    assert row['adapted']['lines'] == ['400g beef  →  replace half with cooked lentils', 'carrot', '5g salt  →  use 2 g']
     assert row['adapted']['changed_positions'] == [0, 2]
-    assert row['swap'][0]['candidate_label'] == 'lentils' and row['benefit']['metric']['co2_change_pct'] == -40.0
+    assert row['swap'][0]['candidate_label'] == 'cooked lentils' and row['benefit']['metric']['co2_change_pct'] == -40.0
 
 
 def test_retrieval_must_beat_both_goals_and_not_add_too_many_calories(monkeypatch):
@@ -44,3 +44,22 @@ def test_combined_goes_through_the_same_route_logic(monkeypatch):
     monkeypatch.setattr(fallback, 'recipe_doc', lambda _: {'title': 'Beef stew'})
     monkeypatch.setattr(fallback, 'similar_recipes', lambda *a: [])
     assert rows.adaptation_row('r', 'combined', 'IE')['alternatives'] == []
+
+
+BEEF_TO_CHICKEN = {'grade_before': 'B', 'grade_after': 'A', 'points_gained': 1, 'co2_change_pct': -78.2, 'kcal_change': -27.7,
+        'changes': [{'position': 0, 'source_line': '450g lean minced beef', 'from_label': 'Beef, mince', 'to_label': 'Chicken, minced meat, 8 % fat, raw',
+                     'partial': False, 'weight_before_g': 450, 'weight_after_g': 450}]}
+
+
+def test_combined_row_has_a_code_written_tip_and_cook_names():
+    from recipe_wrangler.services.adaptation.combined_live import build_row
+    row = build_row('r', 'IE', 'Lasagne', {0: '450g lean minced beef', 1: '1 onion'}, ['Cook.'], BEEF_TO_CHICKEN)
+    assert row['adapted']['lines'][0] == '450g lean minced beef  →  use chicken mince'
+    assert row['benefit']['tip'] == ('We replace the beef with chicken mince: the Nutri-Score improves from B to A '
+                                     'and the footprint falls by 78% (CO2e per serving).')
+    assert row['benefit']['tip_source'] == 'code' and row['benefit']['swap'] == [{'from': 'beef', 'to': 'chicken mince'}]
+    assert row['swap'][0]['candidate_label'] == 'chicken mince'  # the name the cost check prices, as in the stored sustainability rows
+
+
+def test_pending_row_says_when_to_poll_again():
+    assert rows._pending_row('r', 'combined', 'IE')['retry_after_seconds'] == rows.RETRY_AFTER_SECONDS

@@ -20,6 +20,7 @@ def test_retrieval_must_beat_both_goals_and_not_add_too_many_calories(monkeypatc
     monkeypatch.setattr(fallback, '_search', lambda body: seen.append(body['query']['bool']['filter']) or
                         [{'_source': {'recipe_id': i, 'title': f'Stew {i}'}} for i in ('light', 'heavy', 'unknown')])
     monkeypatch.setattr(fallback, '_calories', lambda ids, region: {'r': 500.0, 'light': 450.0, 'heavy': 700.0})
+    monkeypatch.setattr(fallback, '_with_nutrients', lambda found, region: found)
     doc = {'title': 'Beef stew', 'nutri_points_ie': 8, 'sust_per_serving': 2.0}
     found = fallback.similar_recipes('r', doc, 'combined', 'IE')
     assert [c['recipe_id'] for c in found] == ['light']

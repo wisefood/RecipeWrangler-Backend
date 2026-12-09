@@ -894,7 +894,7 @@ def _nutri_score_explanation(
             "Nutri-Score compares nutrient balance; it is not a judgement of a person, "
             "a single portion, or whether the recipe can never be eaten."
         ),
-        "improve_endpoint": f"/api/v1/recipes/{recipe_id}/adapt/suggestions",
+        "improve_endpoint": f"/api/v1/recipes/{recipe_id}/adaptations",
     }
 
 

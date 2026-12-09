@@ -1,4 +1,4 @@
-"""The user's same-cost and similar-time options, and the fallback when there is no substitution: similar recipes that do better on the mode's goal."""
+"""The user's cost (same or cheaper) and similar-time options, and the fallback when there is no substitution: similar recipes that do better on the mode's goal."""
 from __future__ import annotations
 
 import re
@@ -40,7 +40,8 @@ def time_range(minutes):
 
 
 def swap_cost_check(recipe_id, row):
-    """'same', 'lower', 'changed' (to a higher one) or 'unknown': the cost category of the recipe's priced lines before and after the swap, in the row's region."""
+    """'same', 'lower', 'changed' (to a higher one) or 'unknown': the cost category of the recipe's priced lines before and after the swap, in the row's region.
+    Within the same category a visible saving per serving (the old cost engine's floors) also counts as 'lower'."""
     lines, serves = _profile_lines(recipe_id, row['region'])
     changes = row.get('swap') or []
     changes = [changes] if isinstance(changes, dict) else changes
@@ -80,7 +81,12 @@ def swap_cost_check(recipe_id, row):
     if None in categories or any(old_at[old_key] not in priced[0] or new_at[new_key] not in priced[1] for old_key, new_key in swapped):
         return 'unknown'
     before, after_cost = (COST_ORDER.index(c) for c in categories)
-    return 'same' if after_cost == before else 'lower' if after_cost < before else 'changed'
+    if after_cost != before:
+        return 'lower' if after_cost < before else 'changed'
+    from .service import COST_MIN_RECIPE_SAVING_SHARE, COST_MIN_SAVING_PER_SERVING_EUR
+    eur_before, eur_after = (p['matched_cost_lower_bound_per_serving_eur'] for p in (old, new))  # unchanged lines cancel out
+    saving = eur_before - eur_after
+    return 'lower' if saving >= COST_MIN_SAVING_PER_SERVING_EUR and saving >= COST_MIN_RECIPE_SAVING_SHARE * eur_before else 'same'
 
 
 def _profile_lines(recipe_id, region):
@@ -132,9 +138,10 @@ def _within_calories(recipe_id, region, candidates):
     return [c for c in candidates if c['recipe_id'] in kcal and kcal[c['recipe_id']] <= kcal[recipe_id] + MAX_EXTRA_KCAL]
 
 
-def similar_recipes(recipe_id, doc, mode, region, allergens=(), diet=None, same_cost=False, similar_time=False, limit=3):
-    """Same kind of dish (title words, else course), most similar title first, better on the mode's goal. `same_cost` keeps the original's cost category or a lower one (recipes of unknown cost only if none has it);
-    `similar_time` keeps its duration or less. An option the original has no value for cannot be applied."""
+def similar_recipes(recipe_id, doc, mode, region, allergens=(), diet=None, cost='any', similar_time=False, limit=3):
+    """Same kind of dish (title words, else course), most similar title first, better on the mode's goal. `cost='same'` keeps the original's cost category or a lower one,
+    `cost='cheaper'` a strictly lower one; never a recipe of unknown cost (none when the original's cost is unknown);
+    `similar_time` keeps its duration or less. A time limit the original has no value for cannot be applied."""
     region_code, region = region.upper(), es._resolve_region(region)
     points, co2 = f'nutri_points_{region}', 'sust_per_serving'
     goals = {'nutrition': (points,), 'sustainability': (co2,), 'combined': (points, co2)}[mode]
@@ -153,16 +160,14 @@ def similar_recipes(recipe_id, doc, mode, region, allergens=(), diet=None, same_
     body['_source'] = ['recipe_id', 'title', 'course_types', 'duration', 'cost_category', 'sust_per_serving', f'nutri_score_{region}', *goals]
     if similar_time and doc.get('duration'):
         query['filter'].append({'range': {'duration': time_range(doc['duration'])}})
-    cost_passes = [None]
-    if same_cost and doc.get('cost_category'):
-        cost_passes = [{'terms': {'cost_category': list(COST_ORDER[:COST_ORDER.index(doc['cost_category']) + 1])}},
-                       {'bool': {'must_not': {'exists': {'field': 'cost_category'}}}}]
-    base = list(query['filter'])
-    for cost in cost_passes:
-        query['filter'] = base + ([cost] if cost else [])
-        found = _same_dish(doc, [h['_source'] for h in _search(body)])
-        if mode == 'combined':
-            found = _within_calories(recipe_id, region_code, found)
-        if found:
-            return _with_nutrients(found[:limit], region_code)
-    return []
+    if cost != 'any':
+        if doc.get('cost_category') not in COST_ORDER:
+            return []
+        allowed = COST_ORDER[:COST_ORDER.index(doc['cost_category']) + (cost == 'same')]
+        if not allowed:  # nothing is cheaper than 'low'
+            return []
+        query['filter'].append({'terms': {'cost_category': list(allowed)}})
+    found = _same_dish(doc, [h['_source'] for h in _search(body)])
+    if mode == 'combined':
+        found = _within_calories(recipe_id, region_code, found)
+    return _with_nutrients(found[:limit], region_code) if found else []

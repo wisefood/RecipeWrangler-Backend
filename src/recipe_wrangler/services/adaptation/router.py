@@ -28,7 +28,7 @@ def stored_adaptation(
     region: Literal["IE", "HU", "SI", "EU"] = Query(..., description="Region of the adaptation."),
     allergens: list[str] = Query([], description="User's allergens; no swap may contain them."),
     diet: Literal["vegan", "vegetarian", "pescatarian"] | None = Query(None, description="User's diet; no swap may break it."),
-    same_cost: bool = Query(False, description="Same cost category as the original recipe, or lower."),
+    cost: Literal["any", "same", "cheaper"] = Query("any", description="Cost limit: 'same' keeps the cost category or lowers it, 'cheaper' must lower the cost."),
     similar_time: bool = Query(False, description="Same cooking time as the original recipe, or shorter."),
     background_tasks: BackgroundTasks = None,
 ) -> dict:
@@ -38,7 +38,7 @@ def stored_adaptation(
     the stored swap. With no usable swap, `alternatives` lists similar recipes that do better on the mode's goal under the same options."""
     from .adaptation_row import adaptation_row
     row = adaptation_row(recipe_id, mode, region, allergens, diet, background=background_tasks.add_task if background_tasks else None,
-                         same_cost=same_cost, similar_time=similar_time)
+                         cost=cost, similar_time=similar_time)
     if row is None:
         raise HTTPException(status_code=404, detail=f"No {mode} adaptation for recipe {recipe_id} in region {region}.")
     return row

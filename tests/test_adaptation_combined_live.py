@@ -31,7 +31,8 @@ def test_half_swap_is_priced_as_half_old_and_half_new(monkeypatch):
     monkeypatch.setattr(fallback, '_profile_lines', lambda *a: ([{'position': 0, 'name': 'beef', 'weight_g': 400}], 4))
     monkeypatch.setattr(fallback, 'load_recipe_cost_calibration', lambda region: None)
     monkeypatch.setattr(fallback, 'calculate_recipe_cost_profile', lambda items, *a, **k: priced.append([(x['name'], x['weight_g']) for x in items]) or
-                        {'ingredients': [{'position': i, 'cost_status': 'costed'} for i in range(len(items))], 'recipe_cost_category': 'low'})
+                        {'ingredients': [{'position': i, 'cost_status': 'costed'} for i in range(len(items))], 'recipe_cost_category': 'low',
+                         'matched_cost_lower_bound_per_serving_eur': 1.0})
     row = {'region': 'IE', 'swap': [{'position': 0, 'candidate_label': 'lentils', 'half': True, 'weight_after_g': 200}]}
     assert fallback.swap_cost_check('r', row) == 'same'
     assert priced[1] == [('beef', 200.0), ('lentils', 200.0)]

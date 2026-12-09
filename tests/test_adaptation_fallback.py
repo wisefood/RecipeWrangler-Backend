@@ -7,26 +7,37 @@ DOC = {'title': 'Beef stew', 'course_types': ['main-dish'], 'duration': 90, 'cos
 ADAPTED = {'recipe_id': 'r', 'mode': 'sustainability', 'status': 'adapted', 'is_adapted': True, 'swap': {}, 'reason_code': None, 'region': 'IE', 'version': 'v'}
 
 
-def test_known_cost_is_searched_before_unknown_and_time_and_cost_are_upper_limits(monkeypatch):
+def test_time_and_cost_options_are_upper_limits(monkeypatch):
     seen = []
     monkeypatch.setattr(fallback, '_with_nutrients', lambda found, region: found)
     monkeypatch.setattr(fallback.es, 'build_es_query', lambda c: {'query': {'bool': {'filter': [], 'must': [], 'must_not': []}}})
     monkeypatch.setattr(fallback, '_search', lambda body: seen.append(list(body['query']['bool']['filter'])) or
-                        ([] if len(seen) == 1 else [{'_source': {'recipe_id': 'x', 'title': 'Lentil stew'}}]))
-    found = fallback.similar_recipes('r', DOC, 'sustainability', 'IE', same_cost=True, similar_time=True)
+                        [{'_source': {'recipe_id': 'x', 'title': 'Lentil stew'}}])
+    found = fallback.similar_recipes('r', DOC, 'sustainability', 'IE', cost='same', similar_time=True)
     assert found == [{'recipe_id': 'x', 'title': 'Lentil stew'}]
     assert seen[0][1:] == [{'range': {'duration': {'gte': 1, 'lte': 90}}}, {'terms': {'cost_category': ['low', 'medium', 'high']}}]
-    assert seen[1][2] == {'bool': {'must_not': {'exists': {'field': 'cost_category'}}}}
+    fallback.similar_recipes('r', DOC, 'sustainability', 'IE', cost='cheaper')
+    assert seen[1][1:] == [{'terms': {'cost_category': ['low', 'medium']}}]
 
 
-@pytest.mark.parametrize('new_price, name, expected', [(2.0, 'tofu', 'same'), (40.0, 'lobster', 'changed'), (0.1, 'beans', 'lower'), (None, 'mystery', 'unknown')])
-def test_swap_cost_check(monkeypatch, new_price, name, expected):
-    prices = {'beef': 2.0, name: new_price}
+def test_cheaper_lists_nothing_for_a_low_cost_recipe(monkeypatch):
+    monkeypatch.setattr(fallback, '_search', lambda body: pytest.fail('no search expected'))
+    assert fallback.similar_recipes('r', dict(DOC, cost_category='low'), 'sustainability', 'IE', cost='cheaper') == []
+
+
+@pytest.mark.parametrize('old_price, new_price, name, expected', [
+    (2.0, 2.0, 'tofu', 'same'), (2.0, 40.0, 'lobster', 'changed'), (2.0, 0.1, 'beans', 'lower'), (2.0, None, 'mystery', 'unknown'),
+    (5.0, 3.0, 'chicken', 'lower'),  # same category, 1.00 EUR less per serving
+    (5.0, 4.96, 'pork', 'same'),  # same category, 0.02 EUR less per serving: not a visible saving
+])
+def test_swap_cost_check(monkeypatch, old_price, new_price, name, expected):
+    prices = {'beef': old_price, name: new_price}
 
     def cost(items, serves, region, calibration=None):
         rows = [{'position': i, 'cost_status': 'costed' if prices[x['name']] else 'unmatched_product'} for i, x in enumerate(items)]
         total = sum(prices[x['name']] or 0 for x in items)
-        return {'ingredients': rows, 'recipe_cost_category': 'low' if total < 1 else 'medium' if total < 10 else 'high'}
+        return {'ingredients': rows, 'recipe_cost_category': 'low' if total < 1 else 'medium' if total < 10 else 'high',
+                'matched_cost_lower_bound_per_serving_eur': total / serves}
 
     monkeypatch.setattr(fallback, '_profile_lines', lambda *a: ([{'position': 0, 'name': 'beef', 'weight_g': 100}], 2))
     monkeypatch.setattr(fallback, 'load_recipe_cost_calibration', lambda region: None)
@@ -48,15 +59,34 @@ def _wire(monkeypatch, row, check='same'):
 def test_swap_that_changes_cost_category_is_replaced_by_alternatives(monkeypatch):
     _wire(monkeypatch, ADAPTED, 'changed')
     assert rows.adaptation_row('r', 'sustainability', 'IE')['status'] == 'adapted'  # option off: not checked
-    row = rows.adaptation_row('r', 'sustainability', 'IE', same_cost=True)
+    row = rows.adaptation_row('r', 'sustainability', 'IE', cost='same')
     assert (row['status'], row['reason_code'], row['swap'], row['alternatives']) == (
         'no_suggestion', 'changes_cost_category', None, [{'recipe_id': 'x'}])
 
 
-def test_unknown_swap_cost_keeps_the_swap_and_says_so(monkeypatch):
+@pytest.mark.parametrize('check, status, code', [('lower', 'adapted', None), ('same', 'no_suggestion', 'not_cheaper'),
+                                                 ('changed', 'no_suggestion', 'changes_cost_category'), ('unknown', 'no_suggestion', 'cost_unknown')])
+def test_cheaper_keeps_only_a_swap_that_lowers_the_cost(monkeypatch, check, status, code):
+    _wire(monkeypatch, ADAPTED, check)
+    row = rows.adaptation_row('r', 'sustainability', 'IE', cost='cheaper')
+    assert (row['status'], row['reason_code'], row['cost_check']) == (status, code, check)
+
+
+def test_unknown_swap_cost_is_never_offered_under_same_cost(monkeypatch):
     _wire(monkeypatch, ADAPTED, 'unknown')
-    row = rows.adaptation_row('r', 'sustainability', 'IE', same_cost=True)
-    assert (row['status'], row['cost_check']) == ('adapted', 'unknown')
+    row = rows.adaptation_row('r', 'sustainability', 'IE', cost='same')
+    assert (row['status'], row['reason_code'], row['swap'], row['cost_check']) == ('no_suggestion', 'cost_unknown', None, 'unknown')
+
+
+@pytest.mark.parametrize('cost', ['same', 'cheaper'])
+@pytest.mark.parametrize('category', ['medium', None])
+def test_cost_option_never_lists_recipes_of_unknown_cost(monkeypatch, category, cost):
+    queries = []
+    monkeypatch.setattr(fallback, '_search', lambda body: queries.append(str(body['query'])) or [])
+    doc = {'title': 'Oat muffins', 'sust_per_serving': 1.0, 'cost_category': category}
+    assert fallback.similar_recipes('r', doc, 'sustainability', 'IE', cost=cost) == []
+    assert len(queries) == (1 if category else 0)
+    assert all("'exists': {'field': 'cost_category'}" not in q for q in queries)
 
 
 def test_no_suggestion_gets_alternatives(monkeypatch):
@@ -83,9 +113,9 @@ def test_route_passes_the_options(monkeypatch):
     client = TestClient(app)
     _wire(monkeypatch, ADAPTED, 'changed')
     url = '/api/v1/recipes/r/adaptations'
-    body = client.get(url, params={'region': 'IE', 'same_cost': True, 'similar_time': True}).json()
+    body = client.get(url, params={'region': 'IE', 'cost': 'same', 'similar_time': True}).json()
     assert body['reason_code'] == 'changes_cost_category' and body['alternatives'] == [{'recipe_id': 'x'}]
-    assert client.get(url, params={'region': 'IE', 'same_cost': 'maybe'}).status_code == 422
+    assert client.get(url, params={'region': 'IE', 'cost': 'maybe'}).status_code == 422
 
 
 @pytest.mark.parametrize('swap', [[{'addition': 'berries', 'grams_per_serving': 80}], [{'category': 'add_fruit_veg', 'candidate_label': 'Berries'}]])

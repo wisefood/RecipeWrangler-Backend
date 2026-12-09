@@ -16,6 +16,10 @@ logger = logging.getLogger(__name__)
 
 PENDING = 'pending'
 CHANGES_COST_REASON = 'The swap would move the recipe to a higher cost category, so similar recipes are listed instead.'
+UNKNOWN_COST_REASON = 'The cost of the swap cannot be checked, so it is not suggested.'
+NOT_CHEAPER_REASON = 'The swap does not make the recipe cheaper, so similar cheaper recipes are listed instead.'
+# swap cost checks each cost option accepts
+COST_ACCEPTS = {'same': ('same', 'lower'), 'cheaper': ('lower',)}
 ALTERNATIVES_REASON = {'already_healthy': 'Already a healthy choice. You might also like these.',
                        'healthier_alternatives': 'Healthier alternatives to this recipe.'}
 PENDING_REASON = 'No stored adaptation yet; the live engine is running in the background. Poll this endpoint again.'
@@ -71,30 +75,33 @@ def _pending_row(recipe_id, mode, region):
                 provenance={'source': 'live'})
 
 
-def adaptation_row(recipe_id, mode, region, allergens=(), diet=None, background=None, same_cost=False, similar_time=False):
-    """The adaptation row under the user's options. A swap never changes cooking time; with `same_cost` it must also not raise the cost category.
+def adaptation_row(recipe_id, mode, region, allergens=(), diet=None, background=None, cost='any', similar_time=False):
+    """The adaptation row under the user's options. A swap never changes cooking time. With `cost='same'` it is offered only when it is known
+    not to raise the cost category; with `cost='cheaper'` only when it is known to lower the category or the price per serving visibly.
     Without a usable swap, `alternatives` lists similar recipes under the same options. An answer that only adds a food beside the recipe
     is replaced by them when there are any."""
     from . import fallback
     row = _swap_row(recipe_id, mode, region, allergens, diet, background)
     if row is None or row['status'] == PENDING:
         return row
-    if row['status'] == 'adapted' and same_cost:
+    if row['status'] == 'adapted' and cost != 'any':
         try:
             check = fallback.swap_cost_check(recipe_id, row)
         except Exception:  # an unpriceable swap is reported as unknown, never as checked
             logger.exception('swap cost check failed for %s', recipe_id)
             check = 'unknown'
         row = dict(row, cost_check=check)
-        if check == 'changed':
+        if check not in COST_ACCEPTS[cost]:
+            code, reason = {'changed': ('changes_cost_category', CHANGES_COST_REASON), 'unknown': ('cost_unknown', UNKNOWN_COST_REASON),
+                            'same': ('not_cheaper', NOT_CHEAPER_REASON)}[check]
             row.update(status='no_suggestion', is_adapted=False, adapted=None, swap=None, benefit=None,
-                       reason_code='changes_cost_category', reason=CHANGES_COST_REASON)
+                       reason_code=code, reason=reason)
     if row['status'] == 'adapted' and not _addition_only(row):
         return _with_nutrients(row)
     try:
         doc = fallback.recipe_doc(recipe_id)
         if doc is not None:
-            row['alternatives'] = fallback.similar_recipes(recipe_id, doc, mode, region, allergens, diet, same_cost, similar_time)
+            row['alternatives'] = fallback.similar_recipes(recipe_id, doc, mode, region, allergens, diet, cost, similar_time)
     except Exception:  # the search index being down must not lose the answer
         logger.exception('similar recipes unavailable for %s', recipe_id)
     if row['status'] != 'adapted':

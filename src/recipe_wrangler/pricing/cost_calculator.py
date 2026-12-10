@@ -95,6 +95,22 @@ NON_EQUIVALENT_CONTEXT_TOKENS = frozenset(
 )
 
 
+# Tap water has no ingredient price; left unpriced it would lower a recipe's coverage.
+WATER_NAMES = frozenset({"water", "boiling water", "boiled water", "cold water", "warm water", "hot water", "tap water"})
+
+
+# Reviewed ingredients with no product price that take their group median (cost_group_review.csv).
+REVIEWED_GROUP_INGREDIENTS = {
+    name: group
+    for group, names in {
+        "vegetables_pulses": "celery|spinach|baby spinach|broccoli|peas|rocket arugula|tofu|broccolini|corn|snow peas|radishes|corn sweetcorn kernels|kale|baby spinach leaves|vegetables|frozen peas|baby rocket arugula|mixed vegetables|beetroot|parsnips|brussels sprouts|salad leaves|mixed salad leaves|salad greens|bok choy|rocket arugula leaves|beetroot beets|silver beet|sweetcorn|arugula|watercress|broccoli florets|spinach leaves|rhubarb|orange kumara sweet-potato|rocket|sweet corn|parsnip|stir-fry vegetables|corn kernels|mixed salad greens|fennel bulb",
+        "fruit_nuts": "lime|blueberries|raspberries|pineapple|mango|limes|berries|mixed berries|cranberries|kiwifruit|fruit|passionfruit",
+        "dairy_eggs": "cream cheese|buttermilk|creme fraiche",
+    }.items()
+    for name in names.split("|")
+}
+
+
 def normalize_cost_name(value: object) -> str:
     """Normalize a product name without using opaque semantic similarity."""
 
@@ -623,8 +639,15 @@ def calculate_recipe_cost_profile(
         cost_group = _optional_text(
             ingredient.get("cost_group") or ingredient.get("foodon_cost_group")
         )
+        cost_group = cost_group or REVIEWED_GROUP_INGREDIENTS.get(str(name).strip().lower())
+        # No source prices yogurt; it takes the dairy and eggs group median.
+        if normalize_cost_name(name).endswith(("yogurt", "yoghurt")):
+            cost_group = "dairy_eggs"
         if resolved["match_status"] != "matched" and cost_group:
             resolved = resolver.resolve_group(name, country, cost_group)
+        if normalize_cost_name(name) in WATER_NAMES:
+            resolved = {"match_status": "matched", "match_method": "water_zero_price",
+                        "matched_canonical_name": "water", "economic_reference_price_eur_kg": 0.0}
         row = {"position": position, "ingredient_name": name, "weight_g": weight_g}
         row.update(resolved)
         if weight_g is None or weight_g <= 0:

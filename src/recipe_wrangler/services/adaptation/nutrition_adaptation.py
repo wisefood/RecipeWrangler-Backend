@@ -8,6 +8,7 @@ import itertools
 import json
 import math
 import re
+from functools import lru_cache
 from collections import Counter
 from fractions import Fraction
 
@@ -167,24 +168,34 @@ def user_restriction_problems(texts, allergens=(), diet=None):
     return sorted(out)
 
 
+# Both read only the text, and a request checks the same recipe lines once per candidate (40 s for 109 candidates without the cache).
+@lru_cache(maxsize=8192)
+def _breaks_diet(text, group):
+    from recipe_wrangler.utils.consumer_suitability import dietary_keyword_evidence
+    return dietary_keyword_evidence(text, group)[1] == 'contains'
+
+
+@lru_cache(maxsize=8192)
+def _allergens_in(texts):
+    from recipe_wrangler.repositories.neo4j_recipes import detect_allergen_evidence_from_names
+    return frozenset(r['allergen'] for r in detect_allergen_evidence_from_names(list(texts)))
+
+
 def restriction_problems(parts, line_texts, allergens=(), diet=None):
     """Hard safety gate: a change may not add an allergen the original recipe does not already contain, nor put a food that a
     diet excludes into a recipe that respected it. Detection is lexical, so an allergen that is only 'possible' on the new food
     counts as added. Amount cuts add no food. allergens/diet are the user's own restrictions and block regardless of the recipe.
     Returns a list of reasons, empty when safe."""
-    from recipe_wrangler.repositories.neo4j_recipes import detect_allergen_evidence_from_names
-    from recipe_wrangler.utils.consumer_suitability import dietary_keyword_evidence
     new_foods = [p['candidate_label'] for p in parts if p.get('candidate_label') and p.get('operation') != 'REDUCE_AMOUNT']
     if not new_foods:
         return []
     line_texts = list(line_texts) + [p['matched_label'] for p in parts if p.get('matched_label')]  # the replaced food counts as already in the recipe
-    have = {r['allergen'] for r in detect_allergen_evidence_from_names(line_texts)}
-    reasons = [f"{label}: adds allergen {a}" for label in new_foods
-               for a in sorted({r['allergen'] for r in detect_allergen_evidence_from_names([label])} - have)]
+    have = _allergens_in(tuple(line_texts))
+    reasons = [f"{label}: adds allergen {a}" for label in new_foods for a in sorted(_allergens_in((label,)) - have)]
     for group in DIET_GROUPS:
-        if any(dietary_keyword_evidence(t, group)[1] == 'contains' for t in line_texts):
+        if any(_breaks_diet(t, group) for t in line_texts):
             continue  # the original recipe already breaks this diet
-        reasons += [f'{label}: not {group}' for label in new_foods if dietary_keyword_evidence(label, group)[1] == 'contains']
+        reasons += [f'{label}: not {group}' for label in new_foods if _breaks_diet(label, group)]
     return reasons + [r for r in user_restriction_problems(new_foods, allergens, diet) + tag_problems(new_foods, allergens, diet) if r not in reasons]
 
 

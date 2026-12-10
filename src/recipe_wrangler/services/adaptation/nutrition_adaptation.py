@@ -282,13 +282,13 @@ def regional_first(pool, region, dataset=None):
     return [], False
 
 
-def pick_target(records, rule, base_values, dataset, region, base_label):
+def pick_target(records, rule, base_values, dataset, region, base_label, ok=lambda label: True):
     """Median eligible released record for the rule (same dataset preferred) - never the most favourable one."""
     pool = [r for r in records if r['collection'] in ('nutritional_ingredients_eu', 'nutritional_ingredients_' + region)
             and re.search(rule['target'], r['label'] or '', re.I)
             and (rule['name'] in swap_rules.COMPOSITE_OK or not re.search(swap_rules.COMPOSITE, r['label'], re.I))
             and swap_rules.compatible_state(base_label, r['label'], rule['name']) and (rule['name'] in swap_rules.CROSS_TYPE or swap_rules.keeps_type(base_label, r['label']))
-            and all(isinstance((r['v'] or {}).get(m), (int, float)) for m in GUARDED)]
+            and all(isinstance((r['v'] or {}).get(m), (int, float)) for m in GUARDED) and ok(r['label'])]
     pinned = [r for r in pool if r['label'] == swap_rules.PROFILER_PIN.get(rule['name']) and r['collection'] == 'nutritional_ingredients_eu'] if region in ('irish', 'eu') else []
     pool = pinned or sorted(regional_first(pool, region, dataset)[0], key=lambda r: (r['v'][rule['pick_metric']], r['candidate_id']))
     if not pool:
@@ -333,7 +333,7 @@ def bone_in(text):
     return bool(BONE_IN.search(text or '')) and not BONELESS.search(text or '')
 
 
-def similar_targets(records, identity, state, base_label, base_per100, dataset, region, metric, min_gain_per100, source_text=''):
+def similar_targets(records, identity, state, base_label, base_per100, dataset, region, metric, min_gain_per100, source_text='', ok=lambda label: True):
     """Same food in the same state, any part or product: median of the clearly better distinct records.
 
     "Clearly better" = at least 15% lower and lower by the policy's per-serving floor, so database variants of the
@@ -348,18 +348,18 @@ def similar_targets(records, identity, state, base_label, base_per100, dataset, 
                     and r['v'][metric] < 0.85 * base_per100[metric] and base_per100[metric] - r['v'][metric] >= min_gain_per100
                     and (r['label'] or '') != base_label and content_words(r['label']) - _STATE_WORDS != content_words(base_label) - _STATE_WORDS
                     and not (MINCED.search(base_label + ' ' + source_text) and not MINCED.search(r['label'] or ''))  # a minced food stays minced
-                    and not bone_in(base_label + ' ' + source_text)])
+                    and not bone_in(base_label + ' ' + source_text) and ok(r['label'])])
     tier, same = regional_first(pool, region, dataset)
     use = sorted(tier, key=lambda r: (r['v'][metric], r['candidate_id']))
     return (use[(len(use) - 1) // 2], not same) if use else (None, False)
 
 
-def role_targets(records, spec, region):
+def role_targets(records, spec, region, ok=lambda label: True):
     identity, part, label_rx = spec
     pool = _dedupe([r for r in records if r['collection'] in ('nutritional_ingredients_eu', 'nutritional_ingredients_' + region)
                     and _facets(r).get('base_identity') == identity and _facets(r).get('food_part') == part
                     and _facets(r).get('preparation_state') == 'raw' and _clean(r, '')
-                    and (not label_rx or re.search(label_rx, r['label'] or '', re.I))])
+                    and (not label_rx or re.search(label_rx, r['label'] or '', re.I)) and ok(r['label'])])
     use = sorted(regional_first(pool, region)[0], key=lambda r: (r['v']['saturated_fat_g'], r['candidate_id']))
     return use[(len(use) - 1) // 2] if use else None
 
@@ -392,7 +392,7 @@ def _cuts(text):
     return out if role_of(text or '') in ANIMAL_ROLES else out - {'whole'}  # 'whole' is a cut of a bird, not of milk
 
 
-def descriptor_targets(records, label, region, per100, dataset=None, line=''):
+def descriptor_targets(records, label, region, per100, dataset=None, line='', ok=lambda label: True):
     """(group, target) per healthier descriptor the baseline lacks: same role, family and head food word, same state,
     type words kept; the median of the records that are better on the group's nutrient."""
     words = [w for w in re.findall(r'[a-z]+', (label or '').lower()) if w in content_words(label) and w not in VARIETY and w not in _DESCRIPTOR_WORDS
@@ -420,7 +420,7 @@ def descriptor_targets(records, label, region, per100, dataset=None, line=''):
                 and swap_rules.compatible_state(label, r['label'], '') and swap_rules.keeps_type(label, r['label'])
                 and (not re.search(r'\b(nut|peanut|almond|cashew) butter\b', label or '', re.I) or re.search(r'butter|paste', r['label'] or '', re.I))  # a nut butter stays a spread, not whole nuts
                 and (metric == 'fibre_g' or not (per100['fibre_g'] and r['v']['fibre_g'] > 2.5 * per100['fibre_g'] and r['v']['fibre_g'] - per100['fibre_g'] > 3))  # a lower-fat or reduced-salt version does not carry 4x the fibre: a table artifact ('Peanut butter light' 25.8 g)
-                and (r['v'][metric] > per100[metric] if metric == 'fibre_g' else r['v'][metric] < per100[metric])]
+                and (r['v'][metric] > per100[metric] if metric == 'fibre_g' else r['v'][metric] < per100[metric]) and ok(r['label'])]
         tier, same = regional_first(pool, region, dataset)
         tier = sorted(tier, key=lambda r: (r['v'][metric], r['candidate_id']))
         if tier:
@@ -489,7 +489,7 @@ def make_evaluator(snapshot, profile):
     return dict(evaluate=evaluate, details=details, mass=mass, base=base, base_score=base_score, context=context, zero_filled=zero_filled), None
 
 
-def change_candidates(case, snapshot, profile, recipe, records, more_veg=False):
+def change_candidates(case, snapshot, profile, recipe, records, more_veg=False, price_ok=None):
     """Amount reductions and food swaps on single occurrences, then combinations; baseline arithmetic only."""
     ns, error = make_evaluator(snapshot, profile)
     if ns is None:
@@ -508,6 +508,10 @@ def change_candidates(case, snapshot, profile, recipe, records, more_veg=False):
         line = item.original_text or ''
         if d['weight_g'] <= 0:
             continue
+
+        def ok(candidate, position=item.position):  # the user's price limit, applied before a route picks its candidate
+            return price_ok is None or price_ok([{'position': position, 'candidate_label': candidate}])
+
         if more_veg:  # fallback pass: bulk out a savoury dish with half as much again of a measured vegetable/pulse
             if (is_fruit_vegetable_legume_or_nut(d) and d['weight_g'] >= 30 and NUMERIC.search(line)
                     and not re.search(VEG_EXCLUDE, label + ' ' + line, re.I) and not baked and not re.search(SWEET_DISH, title, re.I)
@@ -576,7 +580,7 @@ def change_candidates(case, snapshot, profile, recipe, records, more_veg=False):
                 skip.append('role_mismatch:flour_not_a_main_ingredient')
             if rule['name'] == 'low_sodium_salt' and (not NUMERIC.search(line) or re.search(r'\b(to taste|pinch|dash|season\w*|optional|to serve)\b', line, re.I)):
                 skip.append('amount_not_explicitly_measured')
-            target, why_not = (None, None) if skip else pick_target(records, rule, per100, item.composition.source_dataset if item.composition else None, case['region'], label)
+            target, why_not = (None, None) if skip else pick_target(records, rule, per100, item.composition.source_dataset if item.composition else None, case['region'], label, ok)
             if why_not:
                 skip.append(why_not)
             if target:
@@ -596,7 +600,7 @@ def change_candidates(case, snapshot, profile, recipe, records, more_veg=False):
             out.append(evaluate(edit, record))  # every matching row is evaluated; the ranking picks (reduced-fat sausage vs poultry sausage)
         # --- descriptor route: the same food with a healthier descriptor, found by search
         if not re.search(swap_rules.ALREADY, line, re.I) and not HAM.search(line):
-            for group, target, cross in descriptor_targets(records, label, case['region'], per100, item.composition.source_dataset if item.composition else None, line):
+            for group, target, cross in descriptor_targets(records, label, case['region'], per100, item.composition.source_dataset if item.composition else None, line, ok):
                 w = item.quantity.weight_g
                 record = {'position': item.position, 'source_line': line, 'matched_label': label, 'category': 'descriptor_' + group,
                           'operation': 'SWAP_FOOD', 'route': 'descriptor_search', 'weight_before_g': w, 'weight_after_g': round(w, 2),
@@ -631,13 +635,14 @@ def change_candidates(case, snapshot, profile, recipe, records, more_veg=False):
         for metric in ('saturated_fat_g', 'sodium_mg', 'energy_kcal'):  # sugar differences between plant varieties are noise
             if per100[metric] > 0:
                 target, cross = similar_targets(records, identity, state, label, per100, item.composition.source_dataset, case['region'], metric,
-                                                   MIN_REDUCTION[metric] * snapshot.serves * 100 / d['weight_g'], line)
+                                                   MIN_REDUCTION[metric] * snapshot.serves * 100 / d['weight_g'], line,
+                                                   lambda c, p=item.position: price_ok is None or price_ok([{'position': p, 'candidate_label': c}]))
                 if target is not None:
                     proposals.append(('similar_part', target, {'cross_database': cross}, 'use a leaner/lighter cut or version of the same food (' + metric.replace('_g', '').replace('_mg', '') + ')'))
         for rs in swap_rules.ROLE_SWAPS:
             if identity in rs['from'] and state == 'raw' and not MINCED.search(label + ' ' + line) and not bone_in(label + ' ' + line):  # a whole breast is not minced meat
                 for spec in rs['to']:
-                    target = role_targets(records, spec, case['region'])
+                    target = role_targets(records, spec, case['region'], lambda c, p=item.position: price_ok is None or price_ok([{'position': p, 'candidate_label': c}]))
                     if target is not None:
                         proposals.append(('protein_swap', target, {'changes_dish_identity': True}, rs['reason'] + ': ' + spec[0] + ' ' + spec[1]))
         done = set()
@@ -978,12 +983,12 @@ def gate_restrictions(candidates, texts, allergens=(), diet=None):
                 c.update(status='rejected_restriction', reasons=['restriction:' + b for b in bad])
 
 
-def adapt_snapshot(case, screen, snapshot, profile, recipe, records, allergens=(), diet=None):
+def adapt_snapshot(case, screen, snapshot, profile, recipe, records, allergens=(), diet=None, price_ok=None):
     """case: {recipe_id, region, title}; screen: production swap candidates and occurrences (see screen_production_swaps)."""
     title, steps = recipe.get('title') or case['title'], instructions_text(recipe)
     baked = is_baked(title, steps, snapshot)
     swaps = swap_review(case, screen, recipe, baked)
-    amounts, amount_note = change_candidates(case, snapshot, profile, recipe, records)
+    amounts, amount_note = change_candidates(case, snapshot, profile, recipe, records, price_ok=price_ok)
     candidates = swaps + amounts
     for c in amounts:
         if 'gates' in c and c.get('status') is None:
@@ -1028,6 +1033,10 @@ def adapt_snapshot(case, screen, snapshot, profile, recipe, records, allergens=(
                 kind = protected_food(label_at.get(pos, ''))
                 if kind:
                     c.update(status='rejected_culinary_or_match', reasons=['protected_food:' + kind])
+    if price_ok is not None:  # the whole change must fit the limit, so the ranking only sees swaps that do
+        for c in candidates:
+            if c.get('status') == 'qualifies' and not price_ok(c['changes'] if c['operation'] == 'COMBINED' else [c]):
+                c.update(status='rejected_price', reasons=['over_the_price_limit'])
     qualifying = [c for c in candidates if c.get('status') == 'qualifies']
     # Owner, 16 Nov: the extra-veg fallback is an addition, not an adaptation (its grade gain was dilution); the additions below cover it.
     enrichment, diag = None, None
@@ -1302,7 +1311,7 @@ def screen_production_swaps(snapshot, profile, targets_per_metric=10):
     return out
 
 
-def adapt_active_recipe(recipe_id: str, nutrition_source: str, allergens=(), diet=None) -> dict:
+def adapt_active_recipe(recipe_id: str, nutrition_source: str, allergens=(), diet=None, price_ok=None) -> dict:
     """Adapt one recipe in its regional profile. Read-only; returns an unsaved result with a deterministic card."""
     from recipe_wrangler.repositories import matching_store as store
     from recipe_wrangler.tools import fetch_recipe_info as fetch
@@ -1325,7 +1334,7 @@ def adapt_active_recipe(recipe_id: str, nutrition_source: str, allergens=(), die
                         applied_restrictions={'allergens': list(allergens), 'diet': diet}, unsaved=True)
         screen = screen_production_swaps(snapshot, before['profile'])
         screen['live_run_id'] = before['run_id']
-        result = adapt_snapshot(case, screen, snapshot, before['profile'], recipe, release_records(snapshot.release_id), allergens, diet)
+        result = adapt_snapshot(case, screen, snapshot, before['profile'], recipe, release_records(snapshot.release_id), allergens, diet, price_ok)
         if store.active_profile(recipe_id, nutrition_source, include_provenance=True) != before:
             raise ComparisonLoadError('active_profile_changed_during_execution')
     except ComparisonLoadError as error:

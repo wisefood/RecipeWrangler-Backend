@@ -124,3 +124,17 @@ def test_half_lentil_line_is_two_lines_not_one_with_plus():
     from recipe_wrangler.services.adaptation import sustainability_live as sl
     assert sl.half_line('650g chicken, diced', 325) == '325g chicken, diced\n325g cooked lentils'
     assert sl.half_line('2 medium chicken fillets (260g / 9 oz.), diced', 130) == '130g chicken fillets, diced\n130g cooked lentils'
+
+
+def test_price_limit_makes_the_engine_pick_another_target():
+    first = run(beef_recipe())['swap']['candidate_label']
+    asked = []
+
+    def price_ok(changes):
+        asked.append(changes[0])
+        return changes[0]['candidate_label'] != first
+
+    other = run(beef_recipe(), price_ok=price_ok)['swap']['candidate_label']
+    assert {first, other} == {'chicken', 'turkey'}
+    assert asked[0]['position'] == 1 and asked[0]['weight_after_g'] and asked[0]['half_lentils'] is False  # priced under the cook's name
+    assert run(beef_recipe(), price_ok=lambda changes: False)['status'] == 'no_suggestion'

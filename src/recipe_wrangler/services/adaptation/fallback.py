@@ -12,11 +12,24 @@ from .dish_type import dish_type, same_type
 
 
 # words that say nothing about which dish it is
-FILLER = frozenset('a an and the with of in on for to or from my our style easy quick simple homemade healthy recipe'.split())
+FILLER = frozenset('a an and the with of in on for to or from my our style easy quick simple homemade healthy recipe neven maguire'.split())
 
 
 def dish_words(title):
-    return ' '.join(w for w in re.findall(r'[^\W\d_]+', title.lower()) if w not in FILLER)
+    return ' '.join(w for w in re.findall(r'[^\W\d_]+', title.lower()) if len(w) > 1 and w not in FILLER)
+
+
+# words that name the form of a dish; the words on one line mean the same form
+FORMS = [re.compile(rf'\b({line})(e?s)?\b') for line in (
+    'pasta|spaghetti|tagliatelle|penne|linguine|fusilli|macaroni|lasagne|lasagna|bolognese|carbonara', 'soup|chowder|bisque|broth',
+    'salad|slaw|coleslaw', 'curry|curries|korma|masala|dh?ah?l', 'stew|casserole|goulash|tagine|hotpot', 'pie', 'tart|tarte|quiche', 'bake',
+    'risotto', 'pizza', 'burger', 'wrap|burrito|quesadilla|taco|fajita', 'sandwich|toastie', 'stir[ -]fry|noodle', 'meatball', 'kebab|skewer',
+    'omelette|frittata', 'porridge|oatmeal|oats', 'smoothie', 'pancake', 'muffin', 'cake', 'cookie|biscuit', 'bread|loaf', 'crumble',
+    'sauce|gravy', 'dip|hummus')]
+
+
+def _forms(title):
+    return {i for i, form in enumerate(FORMS) if form.search(title.lower())}
 
 
 def _search(body):
@@ -32,21 +45,52 @@ def recipe_doc(recipe_id):
 
 
 COST_ORDER = ('low', 'medium', 'high')
+MIN_SAVING_PER_SERVING_EUR = 0.05  # a swap is cheaper from this saving
+MAX_EXTRA_PER_SERVING_EUR = 0.10  # and still the same price up to this much more
+SEASONING = re.compile(r'^(sea |table )?salt\b|losalt|stock cube|\bmustard\b', re.I)
+# a healthier version of the same food costs about the same, and the price sources list none of these
+SAME_FOOD = [re.compile(p, re.I) for p in (r'pasta|spaghetti|tagliatelle|noodle', r'\bflour\b', r'\bbread\b', r'\bwraps?\b|tortilla', r'yogh?urt',
+                                           r'cr[eè]me fra[iî]che', r'salami', r'frankfurter', r'sausage', r'bacon', r'couscous', r'coconut milk',
+                                           r'\bjam\b', r'ketchup', r'chick ?pea')]
+# swap labels the catalogue knows under a plainer name. ponytail: cooked pulses are priced per kg as dry, which only overstates the new food
+PRICE_AS = {'cooked lentils': 'lentils', 'Chick pea, boiled/cooked in water': 'chickpeas'}
 
 
-def time_range(minutes):
-    """The original's time or less."""
-    return {'gte': 1, 'lte': minutes}
+def time_range(minutes, time):
+    """`same`: the original's time or less. `faster`: less than it."""
+    return {'gte': 1, 'lt' if time == 'faster' else 'lte': minutes}
 
 
 def swap_cost_check(recipe_id, row):
-    """'same', 'lower', 'changed' (to a higher one) or 'unknown': the cost category of the recipe's priced lines before and after the swap, in the row's region.
-    Within the same category a visible saving per serving (the old cost engine's floors) also counts as 'lower'."""
+    """'lower', 'same', 'changed' (noticeably dearer) or 'unknown': what the changed lines cost per serving before and after the swap, in the
+    row's region. Unchanged lines need no price, and seasonings are left out because they cannot move it."""
     lines, serves = _profile_lines(recipe_id, row['region'])
-    changes = row.get('swap') or []
+    return changes_cost(lines, serves, row['region'], row.get('swap'))
+
+
+def price_filter(recipe_id, region, cost):
+    """`price_ok(changes)` for an engine: True when those changes fit the user's cost option."""
+    lines, serves = _profile_lines(recipe_id, region)
+    accepted = ('lower',) if cost == 'cheaper' else ('same', 'lower')
+    seen = {}
+
+    def price_ok(changes):
+        key = tuple((str(c.get('position')), c.get('candidate_label'), str(c.get('weight_after_g')), c.get('category')) for c in changes)
+        if key not in seen:
+            seen[key] = changes_cost(lines, serves, region, changes) in accepted
+        return seen[key]
+
+    return price_ok
+
+
+def changes_cost(lines, serves, region, changes):
+    """`swap_cost_check` for changes that are not stored yet."""
+    by_position = {line['position']: line for line in lines}
+    changes = changes or []
     changes = [changes] if isinstance(changes, dict) else changes
-    after = {line['position']: dict(line) for line in lines}
-    swapped, matched = [], False  # lines that got another food: only these need a price on both sides
+    old, new = {}, {}  # position -> line before, lines after
+    must_price = []  # (position, side, index) of the lines that got another food: these need a price on both sides
+    matched = False
     for change in changes:
         positions = change.get('position')
         positions = positions if isinstance(positions, list) else [positions]
@@ -54,39 +98,42 @@ def swap_cost_check(recipe_id, row):
         weights = weights if isinstance(weights, list) else [weights] * len(positions)
         label = change.get('candidate_label') or change.get('record_label')
         for position, weight in zip(positions, weights):
-            if position not in after:
+            line = by_position.get(position)
+            if line is None:
                 return 'unknown'
             matched = True
-            key = position
+            if SEASONING.search(label or line.get('name') or '') or (label and _same_food(line.get('name') or '', label)):
+                continue
+            old[position] = line
             if label and (change.get('half') or change.get('half_lentils') or change.get('category') == 'half_wholemeal_flour'):
-                half = (after[position].get('weight_g') or 0) / 2
-                after[position]['weight_g'] = half
-                key = ('new', position)
-                after[key] = {'position': key, 'name': label, 'weight_g': half}
+                half = (line.get('weight_g') or 0) / 2
+                new[position] = [dict(line, weight_g=half), {'name': PRICE_AS.get(label, label), 'weight_g': half}]
             else:
-                if label:
-                    after[position] = {'position': position, 'name': label, 'weight_g': after[position].get('weight_g')}
-                if weight is not None:
-                    after[position]['weight_g'] = weight
+                new[position] = [{'name': PRICE_AS.get(label, label) or line.get('name'), 'weight_g': line.get('weight_g') if weight is None else weight}]
             if label:
-                swapped.append((position, key))
+                must_price += [(position, 0, 0), (position, 1, len(new[position]) - 1)]
     if not matched or not serves:
         return 'unknown'
-    calibration = load_recipe_cost_calibration(row['region'])
-    old, new = (calculate_recipe_cost_profile(items, serves, row['region'], calibration=calibration)
-                for items in (lines, list(after.values())))
-    priced = [{r['position'] for r in p['ingredients'] if r['cost_status'] == 'costed'} for p in (old, new)]
-    old_at, new_at = ({key: i for i, key in enumerate(keys)} for keys in ([x['position'] for x in lines], after))  # the calculator numbers lines by order
-    categories = old.get('recipe_cost_category'), new.get('recipe_cost_category')
-    if None in categories or any(old_at[old_key] not in priced[0] or new_at[new_key] not in priced[1] for old_key, new_key in swapped):
+    if not old:
+        return 'same'
+    calibration = load_recipe_cost_calibration(region)
+    sides = [[((p, 0), line) for p, line in old.items()], [((p, i), line) for p in old for i, line in enumerate(new[p])]]
+    priced, totals = [], []
+    for side in sides:
+        profile = calculate_recipe_cost_profile([dict(line, position=n) for n, (_, line) in enumerate(side)], serves, region,
+                                                calibration=calibration)
+        priced.append({key for (key, _), result in zip(side, profile['ingredients']) if result['cost_status'] == 'costed'})
+        totals.append(profile['matched_cost_lower_bound_per_serving_eur'] or 0)
+    if any((position, index) not in priced[side] for position, side, index in must_price):
         return 'unknown'
-    before, after_cost = (COST_ORDER.index(c) for c in categories)
-    if after_cost != before:
-        return 'lower' if after_cost < before else 'changed'
-    from .service import COST_MIN_RECIPE_SAVING_SHARE, COST_MIN_SAVING_PER_SERVING_EUR
-    eur_before, eur_after = (p['matched_cost_lower_bound_per_serving_eur'] for p in (old, new))  # unchanged lines cancel out
-    saving = eur_before - eur_after
-    return 'lower' if saving >= COST_MIN_SAVING_PER_SERVING_EUR and saving >= COST_MIN_RECIPE_SAVING_SHARE * eur_before else 'same'
+    difference = round(totals[1] - totals[0], 4)
+    if difference <= -MIN_SAVING_PER_SERVING_EUR:
+        return 'lower'
+    return 'changed' if difference > MAX_EXTRA_PER_SERVING_EUR else 'same'
+
+
+def _same_food(old, new):
+    return any(p.search(old) and p.search(new) for p in SAME_FOOD)
 
 
 def _profile_lines(recipe_id, region):
@@ -96,10 +143,14 @@ def _profile_lines(recipe_id, region):
 
 
 def _same_dish(doc, candidates):
-    """Candidates of the original's kind of dish, one per title. A dish of unknown kind is not filtered."""
+    """Candidates of the original's kind of dish, one per title. A dish of unknown kind is not filtered by kind.
+    When the title names a form (pasta, soup, tart), a candidate must have it too: a shared ingredient is not enough."""
     kind = dish_type(doc['title'], doc.get('course_types'))
+    forms = _forms(doc['title'])
     unique = {}
     for c in candidates:
+        if forms and not forms & _forms(c['title']):
+            continue
         if kind == 'unknown' or same_type(kind, dish_type(c['title'], c.get('course_types'))):
             unique.setdefault(c['title'].strip().lower(), {k: v for k, v in c.items() if k != 'course_types'})
     return list(unique.values())
@@ -138,10 +189,10 @@ def _within_calories(recipe_id, region, candidates):
     return [c for c in candidates if c['recipe_id'] in kcal and kcal[c['recipe_id']] <= kcal[recipe_id] + MAX_EXTRA_KCAL]
 
 
-def similar_recipes(recipe_id, doc, mode, region, allergens=(), diet=None, cost='any', similar_time=False, limit=3):
+def similar_recipes(recipe_id, doc, mode, region, allergens=(), diet=None, cost='any', time='any', limit=3):
     """Same kind of dish (title words, else course), most similar title first, better on the mode's goal. `cost='same'` keeps the original's cost category or a lower one,
     `cost='cheaper'` a strictly lower one; never a recipe of unknown cost (none when the original's cost is unknown);
-    `similar_time` keeps its duration or less. A time limit the original has no value for cannot be applied."""
+    `time='same'` keeps its duration or less, `time='faster'` needs less (none when the original's duration is unknown)."""
     region_code, region = region.upper(), es._resolve_region(region)
     points, co2 = f'nutri_points_{region}', 'sust_per_serving'
     goals = {'nutrition': (points,), 'sustainability': (co2,), 'combined': (points, co2)}[mode]
@@ -158,8 +209,10 @@ def similar_recipes(recipe_id, doc, mode, region, allergens=(), diet=None, cost=
     query['filter'].extend(better)
     query['must_not'].append({'term': {'recipe_id': recipe_id}})
     body['_source'] = ['recipe_id', 'title', 'course_types', 'duration', 'cost_category', 'sust_per_serving', f'nutri_score_{region}', *goals]
-    if similar_time and doc.get('duration'):
-        query['filter'].append({'range': {'duration': time_range(doc['duration'])}})
+    if time == 'faster' and not doc.get('duration'):
+        return []
+    if time != 'any' and doc.get('duration'):
+        query['filter'].append({'range': {'duration': time_range(doc['duration'], time)}})
     if cost != 'any':
         if doc.get('cost_category') not in COST_ORDER:
             return []

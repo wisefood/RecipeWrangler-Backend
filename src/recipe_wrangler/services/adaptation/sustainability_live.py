@@ -132,7 +132,14 @@ def _row(case, region, status, reason_code=None, **extra):
                 provenance={'source': SOURCE}, **extra)
 
 
-def adapt_recipe(case, snapshot, recipe, records, region, item_factor=None, label_factor=None, pool=None, allergens=(), diet=None):
+def named_price_ok(price_ok):
+    """`price_ok` for the engine's record labels: priced under the cook's name, as the stored swap is."""
+    if price_ok is None:
+        return None
+    return lambda changes: price_ok([dict(c, candidate_label=cook_label(c['candidate_label'], c.get('source_line'))) for c in changes])
+
+
+def adapt_recipe(case, snapshot, recipe, records, region, item_factor=None, label_factor=None, pool=None, allergens=(), diet=None, price_ok=None):
     """case: {recipe_id, title, region: nutrition source}; region: IE, HU, SI or EU. Returns a recipe_adaptations-shaped dict."""
     applied = {'allergens': list(allergens), 'diet': diet}
     lines = [i.original_text or i.name or '' for i in snapshot.ingredients]
@@ -141,7 +148,7 @@ def adapt_recipe(case, snapshot, recipe, records, region, item_factor=None, labe
         return _row(case, region, 'not_suitable_for_user', 'recipe_breaks_user_restriction', offending=own, applied_restrictions=applied)
     source = case['region']
     out = sa.adapt(case, snapshot, recipe, records, item_factor or (lambda n, w, lab, cid: item_factor_for(n, w, source, lab, cid)),
-                   label_factor or label_factor_for, pool=pool, allergens=allergens, diet=diet)
+                   label_factor or label_factor_for, pool=pool, allergens=allergens, diet=diet, price_ok=named_price_ok(price_ok))
     if out['status'] == 'not_scored':
         return _row(case, region, 'not_scored', out['reason'], applied_restrictions=applied)
     if out['status'] != 'adapted':
@@ -176,7 +183,7 @@ def adapt_recipe(case, snapshot, recipe, records, region, item_factor=None, labe
     return row
 
 
-def adapt_active_recipe(recipe_id, region, allergens=(), diet=None):
+def adapt_active_recipe(recipe_id, region, allergens=(), diet=None, price_ok=None):
     """Load the recipe's active regional profile (as the nutrition route does) and adapt it. Read-only."""
     from recipe_wrangler.repositories import matching_store as store
     from recipe_wrangler.tools import fetch_recipe_info as fetch
@@ -201,6 +208,6 @@ def adapt_active_recipe(recipe_id, region, allergens=(), diet=None):
         key = (snapshot.release_id, source)
         if key not in _POOLS:
             _POOLS[key] = sa._pool(records, source, label_factor_for)
-        return adapt_recipe(case, snapshot, recipe, records, region.upper(), pool=_POOLS[key], allergens=allergens, diet=diet)
+        return adapt_recipe(case, snapshot, recipe, records, region.upper(), pool=_POOLS[key], allergens=allergens, diet=diet, price_ok=price_ok)
     except ComparisonLoadError as error:
         return _row(case, region.upper(), 'failed', error.reason)

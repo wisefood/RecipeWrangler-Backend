@@ -96,3 +96,12 @@ def test_one_goal_fix_below_a_gains_points_and_does_not_raise_co2():
     c = dict(letter_before='C', letter_after='C', points_before=8, points_after=7, co2_before=1.0, co2_after=1.0, kcal_before=400, kcal_after=400)
     assert p(**c)
     assert not p(**{**c, 'points_after': 8}) and not p(**{**c, 'co2_after': 1.01}) and not p(**{**c, 'kcal_after': 501})
+
+
+def test_price_limit_judges_the_whole_change_set():
+    both = {(1,): 2}
+    assert run([], [swap(1, .3)], both, price_ok=lambda changes: True)['id'] == 's0'
+    assert run([], [swap(1, .3)], both, price_ok=lambda changes: False) is None
+    points = {(1,): 4, (0, 1): 1}  # the pair gains more, but is over the limit together
+    assert run([cut(0)], [swap(1, .3)], points)['n_changes'] == 2
+    assert run([cut(0)], [swap(1, .3)], points, price_ok=lambda changes: len(changes) == 1)['id'] == 's0'

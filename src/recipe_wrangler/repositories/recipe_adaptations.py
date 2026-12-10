@@ -41,6 +41,24 @@ def get_answer(recipe_id: str, mode: str, region: str) -> dict | None:
     return row[0] if row else None
 
 
+def get_option(recipe_id: str, mode: str, region: str, option: str) -> dict | None:
+    """The precomputed answer for a cost and time option ('cheaper:any'); None when absent or the column is not migrated yet."""
+    try:
+        with get_engine().connect() as conn:
+            row = conn.execute(text("SELECT answer_options -> :o FROM recipe_adaptations WHERE recipe_id = :r AND mode = :m AND region = :g"),
+                               {"o": option, "r": recipe_id, "m": mode, "g": region}).first()
+    except Exception:
+        return None
+    return row[0] if row else None
+
+
+def set_options(recipe_id: str, mode: str, region: str, options: dict) -> None:
+    import json
+    with get_engine().begin() as conn:
+        conn.execute(text("UPDATE recipe_adaptations SET answer_options = CAST(:a AS jsonb) WHERE recipe_id = :r AND mode = :m AND region = :g"),
+                     {"a": json.dumps(options), "r": recipe_id, "m": mode, "g": region})
+
+
 def set_answer(recipe_id: str, mode: str, region: str, answer: dict) -> None:
     import json
     with get_engine().begin() as conn:

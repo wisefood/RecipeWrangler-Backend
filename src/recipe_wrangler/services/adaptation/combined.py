@@ -67,7 +67,7 @@ def _sustainability_change(c, serves):
     return {c['position']: ([(c['weight_after_g'], values)], -c['saved_per_serving'] * serves)}  # the engine's own saving (edible weight for bone-in meat)
 
 
-def substitute(pack, sustainability_candidates, evaluate, lines, values_by_id, factor, co2_total, serves, need_co2=True, one_goal=False):
+def substitute(pack, sustainability_candidates, evaluate, lines, values_by_id, factor, co2_total, serves, need_co2=True, one_goal=False, price_ok=None):
     """The best change to the recipe itself, or None. Singles from both engines, then one nutrition plus one sustainability change.
 
     pack: adapt_snapshot()['candidate_pack']; sustainability_candidates: sa.adapt()['candidates']; evaluate: make_evaluator()['evaluate'];
@@ -85,6 +85,8 @@ def substitute(pack, sustainability_candidates, evaluate, lines, values_by_id, f
     pairs = [(f'{a[0]}+{b[0]}', {**a[1], **b[1]}, a[2] + b[2]) for a in nutrition for b in green if not set(a[1]) & set(b[1])]
     passing = []
     for name, edit, changes in nutrition + green + pairs:
+        if price_ok is not None and not price_ok(changes):
+            continue
         r = evaluate({position: parts for position, (parts, _) in edit.items()}, {})
         deltas = [d for _, d in edit.values()]
         co2_after = None if co2_total is None or any(d is None for d in deltas) else co2_total + sum(deltas)

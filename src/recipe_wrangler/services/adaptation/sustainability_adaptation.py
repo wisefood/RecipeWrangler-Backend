@@ -158,10 +158,11 @@ def _pool(records, region, label_factor):
     return out
 
 
-def adapt(case, snapshot, recipe, records, item_factor, label_factor, use_table=True, use_search=True, pool=None, allergens=(), diet=None):
+def adapt(case, snapshot, recipe, records, item_factor, label_factor, use_table=True, use_search=True, pool=None, allergens=(), diet=None, price_ok=None):
     """One recipe. item_factor(name, weight_g, label, candidate_id) returns (kg CO2e/kg, source) or (None, None); label_factor(label, candidate_id) returns kg CO2e/kg or None.
     Only the primary source ('agribalyse') may be the swapped food; fallback factors (CONCITO, role averages) just complete the total.
-    allergens/diet: the user's own restrictions; a target that hits them is rejected whether or not the recipe already has the food."""
+    allergens/diet: the user's own restrictions; a target that hits them is rejected whether or not the recipe already has the food.
+    price_ok(changes): the user's price limit; a target over it is rejected, so the next one in line is tried."""
     region, serves = case['region'], snapshot.serves or 1
     out = dict(recipe_id=case['recipe_id'], title=case['title'], region=region, serves=serves)
     items = []
@@ -199,6 +200,10 @@ def adapt(case, snapshot, recipe, records, item_factor, label_factor, use_table=
             why.append('yogurt_stays_yogurt')
         if restriction_problems([{'operation': 'SWAP_FOOD', 'candidate_label': r['label'], 'matched_label': label}], texts, allergens, diet):
             why.append('allergen_or_diet')
+        if not why and price_ok is not None and not price_ok([{'position': item.position, 'source_line': item.original_text or item.name,
+                                                              'candidate_label': r['label'], 'half_lentils': partial,
+                                                              'weight_after_g': round(w * 0.5 if partial else new_w, 1)}]):
+            why.append('over_the_price_limit')
         if why:
             for k in why:
                 rejected[k] = rejected.get(k, 0) + 1

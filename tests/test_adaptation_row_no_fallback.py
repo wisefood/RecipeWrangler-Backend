@@ -27,7 +27,7 @@ def test_unrestricted_request_reads_the_stored_answer_and_restricted_ones_comput
     monkeypatch.setattr(repo, "get_answer", lambda *a: {"status": "no_suggestion", "alternatives": [{"recipe_id": "x"}]})
     monkeypatch.setattr(ar, "compute_adaptation_row", lambda *a: {"status": "computed"})
     assert ar.adaptation_row("r", "nutrition", "ie")["alternatives"] == [{"recipe_id": "x"}]
-    for kw in ({"allergens": ["nuts"]}, {"diet": "vegan"}, {"cost": "same"}, {"similar_time": True}):
+    for kw in ({"allergens": ["nuts"]}, {"diet": "vegan"}, {"cost": "same"}, {"time": "same"}):
         assert ar.adaptation_row("r", "nutrition", "IE", **kw)["status"] == "computed"
     monkeypatch.setattr(repo, "get_answer", lambda *a: None)
     assert ar.adaptation_row("r", "nutrition", "IE")["status"] == "computed"

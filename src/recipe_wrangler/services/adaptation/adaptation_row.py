@@ -5,8 +5,10 @@ that mode's engine in the background when the caller passes a scheduler and answ
 engine runs inline. Only the engines differ per mode, the request and the row are the same."""
 from __future__ import annotations
 
+import copy
 import logging
 import threading
+from functools import lru_cache
 
 from recipe_wrangler.tools import es_recipe_search as es
 
@@ -18,9 +20,11 @@ logger = logging.getLogger(__name__)
 
 PENDING = 'pending'
 RETRY_AFTER_SECONDS = 10  # live engines take 5 to 60 s; the client polls again after this
-CHANGES_COST_REASON = 'The swap would move the recipe to a higher cost category, so similar recipes are listed instead.'
+CHANGES_COST_REASON = 'The swap would make the recipe more expensive, so it is not suggested.'
 UNKNOWN_COST_REASON = 'The cost of the swap cannot be checked, so it is not suggested.'
-NOT_CHEAPER_REASON = 'The swap does not make the recipe cheaper, so similar cheaper recipes are listed instead.'
+NOT_CHEAPER_REASON = 'The swap does not make the recipe cheaper, so it is not suggested.'
+TAKES_LONGER_REASON = 'The swap would make the recipe take longer to cook, so it is not suggested.'
+NO_FASTER_REASON = 'No ingredient change makes this recipe faster.'
 # swap cost checks each cost option accepts
 COST_ACCEPTS = {'same': ('same', 'lower'), 'cheaper': ('lower',)}
 ALTERNATIVES_REASON = {'serve_with': 'The recipe is unchanged; this food adds what it lacks. You might also like these.',
@@ -81,26 +85,44 @@ def _pending_row(recipe_id, mode, region):
                 provenance={'source': 'live'})
 
 
-def adaptation_row(recipe_id, mode, region, allergens=(), diet=None, background=None, cost='any', similar_time=False):
-    """A request with no restrictions is answered from the stored `answer` when there is one (scripts/adaptation/precompute_answers.py
-    writes it with `compute_adaptation_row`); every other request, and a recipe without a stored answer, is computed."""
-    if not (allergens or diet or similar_time) and cost == 'any':
-        from recipe_wrangler.repositories.recipe_adaptations import get_answer
-        answer = get_answer(recipe_id, mode, str(region).upper())
+def adaptation_row(recipe_id, mode, region, allergens=(), diet=None, background=None, cost='any', time='any'):
+    """A request without allergens or diet is answered from the stored answer for its cost and time option when there is one
+    (scripts/adaptation/precompute_answers.py and precompute_options.py write them with `compute_adaptation_row`); every other request,
+    and a recipe without a stored answer, is computed."""
+    if not (allergens or diet):
+        from recipe_wrangler.repositories.recipe_adaptations import get_answer, get_option
+        if cost == time == 'any':
+            answer = get_answer(recipe_id, mode, str(region).upper())
+        else:
+            answer = get_option(recipe_id, mode, str(region).upper(), f'{cost}:{time}')
         if answer:
             return answer
-    return compute_adaptation_row(recipe_id, mode, region, allergens, diet, background, cost, similar_time)
+    return compute_adaptation_row(recipe_id, mode, region, allergens, diet, background, cost, time)
 
 
-def compute_adaptation_row(recipe_id, mode, region, allergens=(), diet=None, background=None, cost='any', similar_time=False):
-    """The adaptation row under the user's options. A swap never changes cooking time. With `cost='same'` it is offered only when it is known
-    not to raise the cost category; with `cost='cheaper'` only when it is known to lower the category or the price per serving visibly.
+def compute_adaptation_row(recipe_id, mode, region, allergens=(), diet=None, background=None, cost='any', time='any', search=False):
+    """The adaptation row under the user's options. With `time='same'` a swap that cooks longer is not offered; with `time='faster'` the only swap
+    is dried pulses to tinned, in nutrition mode. With `cost='same'` it is offered only when it is known
+    not to cost noticeably more per serving; with `cost='cheaper'` only when it is known to save visibly.
     Without a usable swap, `alternatives` lists similar recipes under the same options. An answer that only adds a food beside the recipe
-    is replaced by them when there are any."""
-    from . import fallback
-    row = _swap_row(recipe_id, mode, region, allergens, diet, background)
+    is replaced by them when there are any.
+    `search=True` (the precompute; too slow for a request): when the stored swap does not fit the options, the engine looks for one that does."""
+    from . import fallback, time_swap
+    if time == 'faster':
+        row = _faster_row(recipe_id, mode, str(region).upper(), allergens, diet)
+    else:
+        row = _swap_row(recipe_id, mode, region, allergens, diet, background)
     if row is None or row['status'] == PENDING:
         return row
+    # only where there is a swap to replace: a fresh search never adds one the default answer lacks
+    if search and time != 'faster' and not (allergens or diet) and row['status'] == 'adapted' and not _addition_only(row) \
+            and not _fits(recipe_id, row, cost, time):
+        found = _search_swap(recipe_id, mode, str(region).upper(), cost, time == 'same')
+        if found['status'] == 'adapted' and not _addition_only(found):
+            row = found
+    if time == 'same' and row['status'] == 'adapted' and time_swap.takes_longer(row.get('swap')):
+        row = dict(row, status='no_suggestion', is_adapted=False, adapted=None, swap=None, benefit=None,
+                   reason_code='takes_longer', reason=TAKES_LONGER_REASON)
     if row['status'] == 'adapted' and cost != 'any':
         try:
             check = fallback.swap_cost_check(recipe_id, row)
@@ -113,12 +135,14 @@ def compute_adaptation_row(recipe_id, mode, region, allergens=(), diet=None, bac
                             'same': ('not_cheaper', NOT_CHEAPER_REASON)}[check]
             row.update(status='no_suggestion', is_adapted=False, adapted=None, swap=None, benefit=None,
                        reason_code=code, reason=reason)
+    if row['status'] == 'adapted' and time == 'faster':
+        return row  # no recalculated nutrients: the same pulses, bought cooked
     if row['status'] == 'adapted' and not _addition_only(row) and not _one_goal(row):
         return _with_nutrients(row)
     try:
         doc = fallback.recipe_doc(recipe_id)
         if doc is not None:
-            row['alternatives'] = fallback.similar_recipes(recipe_id, doc, mode, region, allergens, diet, cost, similar_time)
+            row['alternatives'] = fallback.similar_recipes(recipe_id, doc, mode, region, allergens, diet, cost, time)
             if mode == 'combined' and row['status'] != 'adapted' and not row['alternatives'] and doc.get(f'nutri_score_{es._resolve_region(region)}') == 'A':
                 row.update(reason_code='already_healthy', reason=ALREADY_A_REASON)
     except Exception:  # the search index being down must not lose the answer
@@ -126,6 +150,49 @@ def compute_adaptation_row(recipe_id, mode, region, allergens=(), diet=None, bac
     if row['status'] != 'adapted':
         return row
     return _alternatives_instead(row) if row.get('alternatives') else _with_nutrients(row)  # "serve with" only when nothing else
+
+
+def _fits(recipe_id, row, cost, time):
+    from . import fallback, time_swap
+    if time == 'same' and time_swap.takes_longer(row.get('swap')):
+        return False
+    return cost == 'any' or fallback.swap_cost_check(recipe_id, row) in COST_ACCEPTS[cost]
+
+
+@lru_cache(maxsize=64)
+def _search_swap_cached(recipe_id, mode, region, cost, no_slower):
+    from . import fallback, time_swap
+    priced = fallback.price_filter(recipe_id, region, cost) if cost != 'any' else None
+
+    def price_ok(changes):  # the hook every engine applies before it picks a candidate; it carries the time limit too
+        return not (no_slower and time_swap.takes_longer(changes)) and (priced is None or priced(changes))
+
+    if mode == 'nutrition':
+        from .nutrition_adaptation import adapt_active_recipe, live_row
+        from .service import _region_to_source
+        return live_row(adapt_active_recipe(recipe_id, _region_to_source(region), price_ok=price_ok), region)
+    from . import combined_live, sustainability_live
+    engine = combined_live if mode == 'combined' else sustainability_live
+    return engine.adapt_active_recipe(recipe_id, region, price_ok=price_ok)
+
+
+def _search_swap(recipe_id, mode, region, cost, no_slower):
+    row = copy.deepcopy(_search_swap_cached(recipe_id, mode, region, cost, no_slower))
+    row['provenance'] = dict(row.get('provenance') or {}, needs_step_review=True)  # code wrote the lines; the steps are still the old ones
+    return row
+
+
+def _faster_row(recipe_id, mode, region, allergens, diet):
+    from . import time_swap
+    try:
+        # dried to tinned saves time but lowers no footprint, so only nutrition offers it (owner, 10 Dec)
+        row = time_swap.faster_row(recipe_id, mode, region, allergens, diet) if mode == 'nutrition' else None
+    except Exception:  # without the swap the user still gets quicker recipes
+        logger.exception('faster swap unavailable for %s', recipe_id)
+        row = None
+    return row or dict(recipe_id=recipe_id, mode=mode, region=region, version='live', source='live', status='no_suggestion', is_adapted=False,
+                       reason_code='no_faster_swap', reason=NO_FASTER_REASON, original=None, adapted=None, swap=None, benefit=None,
+                       provenance={'source': 'live'})
 
 
 def _with_nutrients(row):

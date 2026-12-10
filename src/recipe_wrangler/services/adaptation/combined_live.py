@@ -106,7 +106,7 @@ def build_row(recipe_id, region, title, lines, steps, best, one_goal=False):
                              metric={k: best[k] for k in ('grade_before', 'grade_after', 'points_gained', 'co2_change_pct', 'kcal_change')}))
 
 
-def adapt_active_recipe(recipe_id, region, allergens=(), diet=None):
+def adapt_active_recipe(recipe_id, region, allergens=(), diet=None, price_ok=None):
     """Read-only, deterministic, no model calls."""
     from recipe_wrangler.repositories import matching_store as store
     from recipe_wrangler.tools import fetch_recipe_info as fetch
@@ -140,9 +140,9 @@ def adapt_active_recipe(recipe_id, region, allergens=(), diet=None):
         sl._POOLS[key] = sa._pool(records, source, sl.label_factor_for)
     screen = na.screen_production_swaps(snapshot, before['profile'])
     screen['live_run_id'] = before['run_id']
-    nutrition = na.adapt_snapshot(case, screen, snapshot, before['profile'], recipe, records, allergens, diet)
+    nutrition = na.adapt_snapshot(case, screen, snapshot, before['profile'], recipe, records, allergens, diet, price_ok)
     green = sa.adapt(case, snapshot, recipe, records, lambda n, w, lab, cid: sl.item_factor_for(n, w, source, lab, cid),
-                     sl.label_factor_for, pool=sl._POOLS[key], allergens=allergens, diet=diet)
+                     sl.label_factor_for, pool=sl._POOLS[key], allergens=allergens, diet=diet, price_ok=sl.named_price_ok(price_ok))
     evaluator, error = na.make_evaluator(snapshot, before['profile'])
     if evaluator is None or green.get('co2_total') is None:
         return _row(recipe_id, region, 'not_scored', 'not_scored', provenance={'source': 'live', 'reason': error or green.get('reason')})
@@ -152,11 +152,13 @@ def adapt_active_recipe(recipe_id, region, allergens=(), diet=None):
         label = (i.composition.provenance.get('candidate') or {}).get('document', '') if i.composition else ''
         candidate_id = (i.composition.provenance.get('candidate_id') or '') if i.composition else ''
         factors[i.position] = (weight, sl.item_factor_for(i.name or i.original_text or '', weight, source, label, candidate_id)[0])
+    # two changes that each fit the price limit may not fit it together, so the whole set is judged again
+    fits = None if price_ok is None else lambda changes: price_ok([_change(c) for c in changes])
     best = substitute(nutrition['candidate_pack'], green.get('candidates', []), evaluator['evaluate'], factors,
-                      {r['candidate_id']: r['v'] for r in records}, sl.label_factor_for, green['co2_total'], snapshot.serves or 1)
+                      {r['candidate_id']: r['v'] for r in records}, sl.label_factor_for, green['co2_total'], snapshot.serves or 1, price_ok=fits)
     one_goal = best is None  # nothing improves both: fix the weak goal alone
     best = best or substitute(nutrition['candidate_pack'], green.get('candidates', []), evaluator['evaluate'], factors,
-                              {r['candidate_id']: r['v'] for r in records}, sl.label_factor_for, green['co2_total'], snapshot.serves or 1, one_goal=True)
+                              {r['candidate_id']: r['v'] for r in records}, sl.label_factor_for, green['co2_total'], snapshot.serves or 1, one_goal=True, price_ok=fits)
     if best is None:
         return _row(recipe_id, region, 'no_suggestion', 'no_option_for_both')
     return build_row(recipe_id, region, title, texts, [STEP_NUMBER.sub('', s) for s in flat_steps(recipe.get('instructions'))], best, one_goal)

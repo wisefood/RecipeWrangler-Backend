@@ -381,3 +381,41 @@ def test_fish_price_forms_are_compared_only_when_both_sides_are_fresh_priced() -
     assert catalogue.same_price_form(salmon, trout)
     assert not catalogue.same_price_form(salmon, tuna)
     assert catalogue.same_price_form({"food_category": "meat"}, {"food_category": "meat"})
+
+
+def test_water_is_costed_at_zero_and_counts_as_priced_weight() -> None:
+    result = calculate_recipe_cost_profile(
+        [{"name": "Boiling water", "weight_g": 300}, {"name": "chicken", "weight_g": 100},
+         {"name": "water chestnuts", "weight_g": 100}],
+        servings=1, country="IE", catalogue=_catalogue(),
+    )
+    assert [row["cost_status"] for row in result["ingredients"]] == ["costed", "costed", "unmatched_product"]
+    assert result["matched_cost_lower_bound_eur"] == pytest.approx(0.7)
+    assert result["cost_weight_coverage"] == pytest.approx(0.8)
+
+
+def test_yogurt_is_priced_from_the_dairy_group_median() -> None:
+    base = _catalogue().frame
+    milk = {**base.iloc[0].to_dict(), "food_category": "dairy and eggs", "product_id": "base__milk",
+            "source_ingredient_id": "milk", "canonical_name": "milk"}
+    catalogue = CostCatalogue(pd.concat([base, pd.DataFrame([milk])], ignore_index=True))
+    result = calculate_recipe_cost_profile(
+        [{"name": n, "weight_g": 100, "cost_group": "meat" if n == "Greek yoghurt" else None} for n in ("low-fat plain yogurt", "Greek yoghurt", "yogurt dressing", "yogurt covered raisins")],
+        servings=1, country="IE", catalogue=catalogue,
+    )
+    assert [row["cost_status"] for row in result["ingredients"]] == ["costed", "costed", "unmatched_product", "unmatched_product"]
+    assert result["ingredients"][0]["price_scope"] == "foodon_group"
+    assert result["ingredients"][1]["resolved_from_name"] == "dairy_eggs"
+    assert result["ingredients"][0]["economic_reference_price_eur_kg"] == pytest.approx(7.0)
+
+
+def test_reviewed_group_ingredient_takes_the_group_median() -> None:
+    base = _catalogue().frame
+    veg = {**base.iloc[0].to_dict(), "food_category": "vegetables and pulses", "product_id": "base__carrot",
+           "source_ingredient_id": "carrot", "canonical_name": "carrot"}
+    catalogue = CostCatalogue(pd.concat([base, pd.DataFrame([veg])], ignore_index=True))
+    result = calculate_recipe_cost_profile(
+        [{"name": n, "weight_g": 100} for n in ("Baby spinach", "salt")], servings=1, country="IE", catalogue=catalogue,
+    )
+    assert [row["cost_status"] for row in result["ingredients"]] == ["costed", "unmatched_product"]
+    assert result["ingredients"][0]["resolved_from_name"] == "vegetables_pulses"

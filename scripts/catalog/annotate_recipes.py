@@ -212,7 +212,7 @@ def annotate_one(
         # without a second field per concept.
         fields[facet] = values
         evidence.extend(
-            V.evidence_entry(facet, value, method="model", confidence=confidence)
+            V.evidence_entry(facet, value, method="model", confidence=confidence, model=model)
             for value in values
         )
     return fields, evidence

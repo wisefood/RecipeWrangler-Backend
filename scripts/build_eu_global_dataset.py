@@ -10,7 +10,7 @@ Decisions locked with user (see chat):
   1) jsonb value = {unit, value, source_code} — no fake USDA ids
   2) drop composite dishes (Ciqual + NEVO only; CoFID skipped — see TODO below)
   3) keep both Energy (kJ) and "Energy, kcal"
-  4) CoFID 'Tr' / 'N' / blanks -> omit key (null, like USDA)
+  4) CoFID 'Tr' -> 0; 'N' / blanks -> omit key (null, like USDA)
   5) Vitamin A IU = retinol_ug/0.3 + beta_carotene_ug/0.6 (USDA pre-2001)
   6) English food names only
   7) IDs prefixed: ciqual:<code> | cofid:<code> | nevo:<code>
@@ -403,7 +403,7 @@ def _to_float(value: Any) -> float | None:
     """Coerce a raw cell to float; return None for null-like values.
 
     USDA convention: missing nutrient = absent key (not 0).
-    CoFID sentinels: 'Tr' (trace), 'N' (unknown), '' -> null.
+    CoFID sentinels: 'Tr' (trace) -> 0; 'N' (unknown), '' -> null.
     Ciqual sentinels: 'traces', '-', '' -> null.
     """
     if value is None:
@@ -413,7 +413,9 @@ def _to_float(value: Any) -> float | None:
     if isinstance(value, (int, float)):
         return float(value)
     s = str(value).strip()
-    if not s or s.lower() in {"tr", "n", "traces", "-", "nd", "na", "n/a"}:
+    if s.lower() == "tr":
+        return 0.0
+    if not s or s.lower() in {"n", "traces", "-", "nd", "na", "n/a"}:
         return None
     # Ciqual sometimes uses '< 0.1' etc. — strip the prefix.
     if s.startswith("<") or s.startswith(">"):

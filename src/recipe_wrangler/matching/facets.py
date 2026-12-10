@@ -282,9 +282,9 @@ def _sodium_level(text: str) -> str | None:
 
 
 def _fat_level(text: str) -> str | None:
-    if re.search(r"\bsemi[- ]skimmed\b", text):
+    if re.search(r"\bsemi[- ]skim(?:med)?\b", text):
         return "semi_skimmed"
-    if re.search(r"\bskimmed\b", text):
+    if re.search(r"\bskim(?:med)?\b", text):
         return "skimmed"
     if re.search(r"\b(?:low[- ]fat|half[- ]fat)\b", text):
         return "low"

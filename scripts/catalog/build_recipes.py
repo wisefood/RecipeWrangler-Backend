@@ -55,7 +55,7 @@ from recipe_wrangler.catalog import annotation, sources as S
 from recipe_wrangler.catalog.elastic import get_catalog_client
 from recipe_wrangler.catalog.entities import nutri_label, recipe_entity
 from recipe_wrangler.catalog.integrity import content_digest
-from recipe_wrangler.catalog.portion_display import ingredient_display_text
+from recipe_wrangler.catalog.portion_display import ingredient_display_text, usable_source_texts
 from recipe_wrangler.catalog.nutrition import apply_profiles, profile_summary
 from recipe_wrangler.catalog.es_schema import recipe_index
 from recipe_wrangler.utils.consumer_suitability import (
@@ -315,6 +315,15 @@ def _clean_list(values: object) -> list[str]:
     return out
 
 
+_DIET_TAG_LOWER = frozenset(name.lower() for name in DIET_TAG_NAMES)
+
+
+def _clean_tags(values: object) -> list[str]:
+    """`tags` minus the diet names: diet tags live only in `diet_tags` (owner decision
+    28 Nov), so a corpus rebuild must not re-add them."""
+    return [t for t in _clean_list(values) if t not in _DIET_TAG_LOWER]
+
+
 def _float(value: object) -> float | None:
     try:
         return float(value) if value is not None else None
@@ -331,6 +340,10 @@ def _clean_ingredients(values: object, *, source: str = "") -> list[dict[str, An
     if not isinstance(values, (list, tuple)):
         return []
     ingredients: list[dict[str, Any]] = []
+    source_texts = usable_source_texts(
+        [_clean(v.get("name")) if isinstance(v, dict) else "" for v in values],
+        [v.get("source_text") if isinstance(v, dict) else None for v in values],
+    )
     for fallback_position, value in enumerate(values):
         if not isinstance(value, dict):
             name = _clean(value)
@@ -358,7 +371,7 @@ def _clean_ingredients(values: object, *, source: str = "") -> list[dict[str, An
             ingredient_name=name,
             calculation_measurement=measurement,
             stored_display=value.get("display"),
-            source_text=value.get("source_text"),
+            source_text=source_texts[fallback_position],
             source=source,
         )
         if display_text:
@@ -493,7 +506,7 @@ def build_document(
         "allergen_evidence": normalize_allergen_evidence(row.get("allergen_evidence")),
         "consumer_suitability": consumer,
         "suitable_for": suitable_groups(consumer),
-        "tags": _clean_list(row.get("tags")),
+        "tags": _clean_tags(row.get("tags")),
         "diet_tags": assessed_diet_tags(row.get("diet_tags"), consumer,
                                         allergens=row.get("allergens"), evidence=row.get("allergen_evidence")),
         "nutrition_claims": _clean_list(row.get("nutrition_claims")),

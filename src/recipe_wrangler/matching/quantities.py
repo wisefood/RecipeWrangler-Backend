@@ -9,6 +9,7 @@ from recipe_wrangler.matching.evaluation.annotation_experiment import prepare_ph
 from recipe_wrangler.matching.source_evidence import stated_weight,quantity_source_fragment
 from recipe_wrangler.repositories.matching_store import digest
 from recipe_wrangler.tools.nutrition_completeness import finite, contribution, completeness, METRICS
+from recipe_wrangler.tools.reviewed_item_weights import reviewed_item_grams, reviewed_default_unit
 from recipe_wrangler.utils.seasoning_quantities import seasoning_quantity_assumption
 
 QUANTITY_VERSION='shared_source_quantities_v5_per_serving_scope'
@@ -70,6 +71,37 @@ def adjusted_weight(weight: float, original: str) -> float:
     return weight
 
 
+_PORTION_UNITS = {'portion', 'portions', 'serving', 'servings', 'serve', 'serves'}
+
+
+def portion_default_estimate(name: str, original: str) -> dict | None:
+    """Reviewed portion default for a line that states no amount (owner rule, 29 Nov).
+
+    Only foods with a reviewed per-item/container weight get an estimate; anything
+    else stays excluded. A leading count is honoured ("30 raw cashew nuts" -> 30 x
+    per-item grams); "portion"/"serving" lines fall back to the per-item default.
+    """
+    text = str(original or '').casefold()
+    m = re.match(r'^\s*(\d+(?:\.\d+)?)\s+([a-z]+)', text)
+    qty = float(m.group(1)) if m else 1.0
+    unit = m.group(2) if m else None
+    if unit in _PORTION_UNITS:
+        unit = 'each'
+    candidates = [unit] if unit else []
+    default_unit = reviewed_default_unit(name)
+    if default_unit:
+        candidates.append(default_unit)
+    candidates.append('each')
+    for cand in candidates:
+        found = reviewed_item_grams(name, cand, qty if cand == unit else 1.0, text)
+        if found is not None:
+            grams_per_unit, label = found
+            return {'policy': 'portion_default', 'unit': cand, 'grams_per_unit': grams_per_unit,
+                    'label': label, 'count': qty, 'weight_g': qty * grams_per_unit,
+                    'source': 'reviewed_portion_reference_v1'}
+    return None
+
+
 def resolve_quantity(name: str, weight: float, original: str='', evidence: dict | None=None, *, serves: float | None=None) -> dict:
     if finite(weight) is None:raise ValueError('Ingredient weight must be finite and nonnegative')
     original_weight = weight
@@ -99,6 +131,11 @@ def resolve_quantity(name: str, weight: float, original: str='', evidence: dict 
     if assumption:
         result.update(weight_g=assumption['weight_g'], quantity_status='seasoning_policy_estimate',
                       quantity_assumption=assumption)
+    if weight == 0 and result['quantity_status'] == 'excluded_zero_quantity':
+        default = portion_default_estimate(name, original)
+        if default is not None:
+            result.update(weight_g=default['weight_g'], quantity_status='portion_default_estimate',
+                          quantity_assumption=default)
     if weight != original_weight:
         result['per_serving_mass_evidence'] = {'kind': 'explicit_source_per_serving_mass',
             'source_line': original, 'input_weight_g': original_weight, 'serves': serves,
@@ -119,6 +156,28 @@ def source_recipe_index(recipes: list[dict]) -> dict:
     return result
 
 
+_FRYING = re.compile(r'\b(?:for|to)\s+(?:deep[- ]|shallow[- ]|pan[- ])?fry(?:ing)?\b|\bdeep[- ]fry(?:ing)?\b', re.I)
+_FAT = re.compile(r'\b(?:oil|lard|ghee|shortening|dripping|fat)\b', re.I)
+_NOT_FRIED = re.compile(r'\b(?:oil|lard|ghee|shortening|dripping|water|stock|broth|salt)\b', re.I)
+# Absorbed frying fat: about 10% of the fried food's pre-fry weight (recipe-software convention; food-service
+# frying absorbs 8-25%, Oklahoma State extension). Never more than the oil listed.
+FRYING_ABSORPTION_SHARE = 0.10
+
+
+def apply_frying_oil_absorption(names: list[str], originals: list[str], quantities: list[dict]) -> list[dict]:
+    """Oil listed "for frying" stays in the pan; count only what the food absorbs."""
+    food = sum(q['weight_g'] for n, q in zip(names, quantities) if not _NOT_FRIED.search(n))
+    for name, original, q in zip(names, originals, quantities):
+        # "2 tablespoons oil, melted, plus extra for frying": the listed amount goes into the dish.
+        if _FAT.search(name) and _FRYING.search(original or '') and not re.search(r'\b(?:plus|extra)\b', original, re.I) and q['weight_g'] > 0:
+            absorbed = min(q['weight_g'], FRYING_ABSORPTION_SHARE * food)
+            if absorbed < q['weight_g']:
+                q.update(weight_g=absorbed, quantity_evidence=None, quantity_status='frying_oil_absorption_estimate',
+                         quantity_assumption={'policy': 'frying_oil_absorption', 'share_of_food_weight': FRYING_ABSORPTION_SHARE,
+                                              'listed_oil_g': q['original_weight_g'], 'fried_food_g': food, 'weight_g': absorbed})
+    return quantities
+
+
 def recipe_inputs(names: list[str], weights: list[float], originals: list[str],
                   source_recipe: dict | None=None, *, serves: float | None=None) -> dict:
     if not len(names)==len(weights)==len(originals):raise ValueError('Ingredient/quantity/context lengths differ')
@@ -132,7 +191,8 @@ def recipe_inputs(names: list[str], weights: list[float], originals: list[str],
         names=[o['parsed_name'] for o in occurrences]
         originals=[o['original_text'] for o in occurrences]
         evidence=[o.get('quantity_evidence') for o in occurrences]
-    quantities=[resolve_quantity(n,w,o,e,serves=serves) for n,w,o,e in zip(names,weights,originals,evidence,strict=True)]
+    quantities=apply_frying_oil_absorption(names,originals,
+        [resolve_quantity(n,w,o,e,serves=serves) for n,w,o,e in zip(names,weights,originals,evidence,strict=True)])
     return {'names':names,'weights':weights,'originals':originals,'quantities':quantities,
         'quantity_input_hash':digest([QUANTITY_VERSION,names,weights,originals,quantities]),
         'quantity_version':QUANTITY_VERSION}

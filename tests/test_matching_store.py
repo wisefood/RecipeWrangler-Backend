@@ -66,3 +66,43 @@ def test_variant_query_filters_released_source_before_any_shortlist_limit(monkey
     assert "LIMIT" not in query.upper() and "r.status='ready'" in query
     assert "source'quoted" not in query and params["dataset"] == "source'quoted"
     assert params["regional"] == "nutritional_ingredients_irish" and params["part"] == "breast"
+
+
+def test_apply_legacy_twins_registers_dropped_ids_to_kept_rows():
+    from recipe_wrangler.repositories.matching_store import apply_legacy_twins
+    kept = {'collection': 'c', 'candidate_id': 'kept:1'}
+    ids = {('c', 'kept:1'): kept}
+    manifest = {'legacy_twin_ids': {'dropped:1': 'kept:1', 'dropped:2': 'missing'}}
+    apply_legacy_twins(ids, manifest)
+    assert ids[('c', 'dropped:1')] is kept
+    assert ('c', 'dropped:2') not in ids  # twin not in release: no phantom entry
+
+
+def test_apply_legacy_twins_noop_without_manifest_map():
+    from recipe_wrangler.repositories.matching_store import apply_legacy_twins
+    ids = {('c', 'a'): {'candidate_id': 'a'}}
+    assert apply_legacy_twins(ids, {}) == ids
+    assert ('c', 'dropped:1') not in ids
+
+
+def test_composition_records_fall_back_to_manifest_twin(monkeypatch):
+    from unittest.mock import MagicMock
+    from recipe_wrangler.repositories import matching_store as store
+    connection = MagicMock()
+    engine = MagicMock()
+    engine.connect.return_value.__enter__.return_value = connection
+    calls = []
+    def execute(statement, params=None):
+        calls.append(params)
+        result = MagicMock()
+        if params and params.get('identifier') == 'dropped:1':
+            result.mappings.return_value = []          # dropped row absent
+        else:
+            result.mappings.return_value = [{'candidate_id': 'kept:1'}]
+        return result
+    connection.execute.side_effect = execute
+    monkeypatch.setattr(store, 'get_engine', lambda: engine)
+    monkeypatch.setattr(store, 'legacy_twin_ids', lambda release: {'dropped:1': 'kept:1'})
+    rows = store.composition_records('rel', 'c', native_id='dropped:1')
+    assert rows == [{'candidate_id': 'kept:1'}]
+    assert [c['identifier'] for c in calls] == ['dropped:1', 'kept:1']

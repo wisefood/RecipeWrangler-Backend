@@ -243,6 +243,7 @@ def test_restricted_request_never_falls_back_to_the_stored_row_when_the_live_eng
     monkeypatch.setitem(ar.MODES, 'sustainability', (lambda *a: {'status': 'failed', 'reason_code': 'x'}, True, {}))
     assert ar.adaptation_row('r1', 'sustainability', 'IE', ['nuts'])['status'] == 'not_scored'
     monkeypatch.setattr(recipe_adaptations, 'get_adaptation', lambda *a: None)
+    monkeypatch.setattr(recipe_adaptations, 'get_any_adaptation', lambda *a: None)
     assert ar.adaptation_row('r1', 'sustainability', 'IE', ['nuts'])['status'] == 'not_scored'
 
 

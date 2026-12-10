@@ -239,7 +239,8 @@ def test_source_line_low_fat_cheddar_retrieval(monkeypatch,supported,conflicts,i
 @pytest.mark.parametrize('name,original,expected',[
     ('low salt vegetable stock','800ml / 1 ½ pint of low salt vegetable stock','low salt stock'),
     ('beef stock','600 ml beef stock or 2 low salt stock cubes','low salt stock'),
-    ('vegetable stock cube','1 low salt vegetable stock cube dissolved','reduced salt vegetable stock cube'),
+    ('vegetable stock cube','1 low salt vegetable stock cube dissolved','low salt stock cube'),
+    ('vegetable stock cube','1 reduced salt vegetable stock cube','reduced salt vegetable stock cube'),
     ('chicken stock cube','½ chicken stock cube (reduced sodium)','reduced salt chicken stock cube'),
     ('soy sauce','1 tablespoon of reduced-salt soy sauce','reduced salt soy sauce'),
     ('vegetable stock','850ml vegetable stock',None),
@@ -268,7 +269,7 @@ def test_resolve_uses_low_salt_record_over_a_working_standard_match(monkeypatch)
     engine._match=Mock(return_value=plain)
     low=engine.resolve('low salt vegetable stock','irish','800ml low salt vegetable stock')
     assert low['calculation']['values_per_100g']['sodium_mg']==pytest.approx(109.6,abs=.1)
-    assert engine.resolve('vegetable stock','irish','850ml vegetable stock') is plain
+    assert engine.resolve('chicken stock','irish','850ml chicken stock') is plain
 
 
 @pytest.mark.parametrize('label,supported',[
@@ -492,3 +493,45 @@ def test_reviewed_names_are_in_the_gated_fallback():
     from recipe_wrangler.matching.reviewed_aliases import REVIEWED_SELECTIONS,_NAMES
     assert all(n in REVIEWED_SELECTIONS for n in _NAMES)
     assert REVIEWED_SELECTIONS['prosciutto']['eu_food_id']=='ciqual:28812'
+
+
+@pytest.mark.parametrize('weight,line,matched,grams',[
+    (400,'400g tin of chickpeas','Chick pea, canned, drained',240),
+    (400,'400g tin of chickpeas','Beans kidney red canned',400),
+    (400,'400g tin of chopped tomatoes','Tomatoes, canned, drained',400),
+    (200,'200g tinned chickpeas or dried chickpeas','Chick pea, canned, drained',200),
+    # A food-table name with its own grams is already the drained amount.
+    (200,'Beans, chick peas, canned, re-heated, drained','Beans, chick peas, canned, re-heated, drained',200),
+])
+def test_tin_is_drained_when_the_matched_record_is_the_drained_food(weight,line,matched,grams):
+    from recipe_wrangler.matching.quantities import adjusted_weight
+    assert adjusted_weight(weight,line,matched)==pytest.approx(grams)
+
+
+@pytest.mark.parametrize('name,line,matched,expected',[
+    ('pepper','1 red or green pepper','Pepper, black','sweet red pepper'),
+    ('pepper','1 green pepper, sliced','Black pepper','sweet green pepper'),
+    ('pepper','1 teaspoon ground red pepper','Pepper, black',None),
+    ('pepper','salt and pepper','Pepper, black',None),
+    ('tortilla wrap','1 wholemeal tortilla wrap','Wrap/tortilla wheat white','wholemeal tortilla wrap'),
+    ('fusilli pasta','100g wholewheat fusilli pasta','Pasta, white, dried, raw','dried wholemeal pasta'),
+    ('fusilli pasta','100g fusilli pasta','Pasta, white, dried, raw',None),
+    ('minced beef','340 g lean (5%) minced beef','Beef, raw','lean beef mince'),
+    ('minced beef','340 g lean (20%) minced beef','Beef, raw',None),
+])
+def test_words_the_parser_dropped_are_read_from_the_line(name,line,matched,expected):
+    from recipe_wrangler.matching.reviewed_aliases import REVIEWED_SELECTIONS,stated_state_name
+    assert stated_state_name(name,line,matched)==expected
+    assert expected is None or expected in REVIEWED_SELECTIONS
+
+
+def test_tinned_olives_count_the_drained_half():
+    from recipe_wrangler.matching.quantities import adjusted_weight
+    assert adjusted_weight(200,'½ a 400 g tin of chopped black olives')==100
+    assert adjusted_weight(200,'200g black olives')==200
+
+
+def test_cooked_chicken_breast_is_the_plain_grilled_record():
+    from recipe_wrangler.matching.reviewed_aliases import stated_state_name
+    assert stated_state_name('chicken breasts','2 cooked chicken breasts')=='cooked chicken breast'
+    assert stated_state_name('chicken breasts','2 chicken breasts, cooked until golden')!='cooked chicken breast'

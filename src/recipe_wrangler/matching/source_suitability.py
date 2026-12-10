@@ -3,6 +3,8 @@ from __future__ import annotations
 import copy
 import re
 
+from recipe_wrangler.matching.evaluation.production_catalogue import COLLECTIONS
+
 from recipe_wrangler.utils.food_identity import compare_identities
 from recipe_wrangler.matching.normalization import label_states_reduced_fat, normalized_value
 
@@ -297,6 +299,30 @@ def replacement_reason(query: str, previous: dict, proposed: dict, *, observed_f
 
 _NAME_PERCENT=re.compile(r'(\d+(?:\.\d+)?)\s*%(?!\s*(?:less|lean|cocoa|cacao))',re.I)
 _LABEL_PERCENT=re.compile(r'(\d+(?:\.\d+)?)\s*%\s*(?:milk)?fat|\b(?:milk)?fat\s*:?\s*(\d+(?:\.\d+)?)\s*%',re.I)
+
+
+# Tables that stand for a region although they are released only inside the EU collection.
+REGIONAL_SOURCE_TABLE = {"irish": "cofid:"}
+# Same words, different food: CoFID "Coconut milk" (22 kcal) is the liquid inside the nut, not the canned product.
+REGIONAL_NOT_SAME_FOOD = frozenset({"cofid:14-820"})
+
+
+def regional_record(region: str, source: str, current_id: str, current: str, rows: list[dict]) -> dict | None:
+    """The region's own record with the same words as a pick from elsewhere; the national table first."""
+    prefix = REGIONAL_SOURCE_TABLE.get(region)
+    if not prefix or source == region or current_id.startswith(prefix):
+        return None
+
+    def words(label):
+        return frozenset(re.findall(r"[^\W_]+", label.casefold()))
+
+    wanted = words(current)
+    for in_tier in (lambda r: r["collection"] == COLLECTIONS[region],
+                    lambda r: r["collection"] == COLLECTIONS["eu"] and r["candidate_id"].startswith(prefix)):
+        found = [r for r in rows if r["candidate_id"] not in REGIONAL_NOT_SAME_FOOD and in_tier(r) and words(r["annotation"]["label"]) == wanted]
+        if len(found) == 1:
+            return found[0]
+    return None
 
 
 def fat_percent_record(name: str, current: str, rows: list[dict]) -> dict | None:

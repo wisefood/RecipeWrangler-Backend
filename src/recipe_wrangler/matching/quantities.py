@@ -6,6 +6,7 @@ import math
 import re
 
 from recipe_wrangler.matching.evaluation.annotation_experiment import prepare_phrase
+from recipe_wrangler.matching.norwegian_portions import piece_grams
 from recipe_wrangler.matching.source_evidence import stated_weight,quantity_source_fragment
 from recipe_wrangler.repositories.matching_store import digest
 from recipe_wrangler.tools.nutrition_completeness import finite, contribution, completeness, METRICS
@@ -15,17 +16,38 @@ from recipe_wrangler.utils.seasoning_quantities import seasoning_quantity_assump
 QUANTITY_VERSION='shared_source_quantities_v5_per_serving_scope'
 
 
-def effective_quantity(quantity: dict, original: str, *, version: str=QUANTITY_VERSION) -> dict:
+def effective_quantity(quantity: dict, original: str, matched: str='', *, version: str=QUANTITY_VERSION,
+                       region: str | None=None) -> dict:
     """Retain gross source evidence separately from an estimated edible mass."""
     result = copy.deepcopy(quantity)
-    effective = adjusted_weight(quantity['weight_g'], original)
+    effective = adjusted_weight(quantity['weight_g'], original, matched)
+    method = 'source_piece_or_drainage_convention'
+    if (region == 'irish' and effective == quantity['weight_g'] > 0
+            and quantity.get('quantity_status') == 'retained_input_quantity_unverified'):
+        pieces = piece_grams(original)
+        cubes = stock_cube_grams(original, quantity['weight_g'])
+        if pieces is not None:
+            effective, method = pieces, 'norwegian_piece_weight_is2286'
+        elif cubes is not None:
+            effective, method = cubes, 'oxo_stock_cube_5_9g'
     if effective != quantity['weight_g']:
         result.update(weight_g=effective, quantity_evidence=None,
             source_quantity_evidence=copy.deepcopy(quantity.get('quantity_evidence')),
             quantity_status='adjusted_input_quantity_estimate',
             quantity_adjustment={'version': version, 'input_weight_g': quantity['weight_g'],
-                'effective_weight_g': effective, 'method': 'source_piece_or_drainage_convention'})
+                'effective_weight_g': effective, 'method': method})
     return result
+
+
+def stock_cube_grams(original: str, weight: float) -> float | None:
+    """OXO cubes are 5.9 g (12 in 71 g); replaces the 10 g default for ordinary cubes, not low or reduced salt ones."""
+    text = original.casefold()
+    count = re.match(r'^\s*(\d+(?:\.\d+)?|[½¼])\s+(?:[a-z]+\s+)?stock cubes?\b', text)
+    if not count or re.search(r'\b(?:low|reduced)\b', text):
+        return None
+    number = {'½': .5, '¼': .25}.get(count[1]) or float(count[1])
+    # A weight other than the 10 g default came from somewhere better.
+    return number * 5.9 if math.isclose(weight, number * 10, rel_tol=.01) else None
 
 
 def valid_quantity_adjustment(detail: dict) -> bool:
@@ -34,7 +56,8 @@ def valid_quantity_adjustment(detail: dict) -> bool:
         expected = effective_quantity(resolve_quantity(detail['ingredient'], detail['original_weight_g'],
             detail['original_ingredient_text'], detail.get('source_quantity_evidence'),
             serves=(detail.get('per_serving_mass_evidence') or {}).get('serves')),
-            detail['original_ingredient_text'], version=detail.get('quantity_version', QUANTITY_VERSION))
+            detail['original_ingredient_text'], detail.get('matched_nutritional_ingredient') or '', version=detail.get('quantity_version', QUANTITY_VERSION),
+            region=detail.get('source'))
         return all(detail.get(key) == expected.get(key) for key in (
             'weight_g', 'quantity_status', 'quantity_evidence', 'source_quantity_evidence', 'quantity_adjustment', 'per_serving_mass_evidence'))
     except (ValueError, TypeError, KeyError):
@@ -58,16 +81,25 @@ _PIECE_GRAMS=((r'\blamb\b.*\bcutlets?\b',50.0),(r'\blamb\b.*\bshanks?\b',175.0))
 _DRAINED_LEGUME_SHARE=.6
 
 
-def adjusted_weight(weight: float, original: str) -> float:
+def adjusted_weight(weight: float, original: str, matched: str='') -> float:
     """Whole-piece counts and drained tins, which a stated or estimated gross weight overstates."""
     text=original.casefold()
+    # "1 small carrot (about 60 g)": the stated weight of the one piece beats the size estimate.
+    about=re.match(r'^\s*(?:1|one|a)\s(?![^(]*\beach\b)[^(\d]*\(about (\d+(?:\.\d+)?)\s*g\)',text)
+    if about and weight>0:return float(about[1])
     count=re.match(r'^\s*(\d+)\b(?!\s*(?:g|kg|x|×|-))',text)
     if count and not re.search(r'\d\s*(?:g|kg)\b',text):
         for pattern,grams in _PIECE_GRAMS:
             if re.search(pattern,text):return float(count[1])*grams
-    if (weight>=150 and re.search(r'\b(?:cans?|tins?|tinned|canned)\b',text) and re.search(r'\b(?:drained|rinsed)\b',text)
+    # Drained when the line says so or the matched food is the drained one; a line with no amount names a food, not a tin.
+    if (weight>=150 and re.search(r'\b(?:cans?|tins?|tinned|canned)\b',text) and re.search(r'\d|\ba\b|\bone\b',text)
+            and (re.search(r'\b(?:drained|rinsed)\b',text) or 'drained' in (matched or '').casefold())
             and re.search(r'\b(?:beans?|chick ?peas?|lentils?|garbanzos?)\b',text) and not re.search(r'drained weight|\d\s*g\s+drained|\bor\b',text)):
         return weight*_DRAINED_LEGUME_SHARE
+    # Brined olives drain to about half the tin on labels.
+    if (weight>=150 and re.search(r'\bolives\b',text) and re.search(r'\b(?:cans?|tins?)\b',text)
+            and not re.search(r'drained weight|\d\s*g\s+drained|\bor\b|\boil\b',text)):
+        return weight*.5
     return weight
 
 

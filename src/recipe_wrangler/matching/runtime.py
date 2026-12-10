@@ -23,7 +23,7 @@ from recipe_wrangler.matching.product_identity import flavoured_beverage_name
 from recipe_wrangler.matching.stated_label import refine
 from recipe_wrangler.matching.occurrence_facts import recover_occurrence_facts,occurrence_key,source_description_name,stated_fat_level,stated_oil_example
 from recipe_wrangler.matching.nutrition_policy import SourceNutrientPolicy,calculation_decision
-from recipe_wrangler.matching.source_suitability import fat_percent_record, replacement_reason,choose_supported_occurrence_candidate,recovered_property_support,material_scope_conflicts,cooked_variant_keeps_food
+from recipe_wrangler.matching.source_suitability import REGIONAL_SOURCE_TABLE,regional_record,fat_percent_record, replacement_reason,choose_supported_occurrence_candidate,recovered_property_support,material_scope_conflicts,cooked_variant_keeps_food
 from recipe_wrangler.matching.quantities import recipe_inputs,resolve_quantity,QUANTITY_VERSION,per_person_weight,adjusted_weight,effective_quantity,apply_frying_oil_absorption
 from recipe_wrangler.matching.reviewed_aliases import BLOCKED_RECORDS,REVIEWED_ALIASES,APPROXIMATE_NAMES,RECORD_FILLS,REVIEWED_SELECTIONS,lower_fat_name,low_salt_name,preferred_name,stated_state_name,reviewed_record_compatible
 from recipe_wrangler.matching.completeness_repair import eligible_record, choose_complete_record, label_key
@@ -298,6 +298,31 @@ class MatchingEngine:
 
     @lru_cache(maxsize=16000)
     def resolve(self,name,region,original=''):
+        result = self._resolve_any_table(name,region,original)
+        current = result.get('source_facts'); match = result['decision'].get('match')
+        if (not current or not match or region not in REGIONAL_SOURCE_TABLE or not hasattr(self, 'rows')
+                or str(result['decision'].get('reason')).startswith('reviewed')):
+            return result
+        row = regional_record(region, result['decision'].get('source_key'), str(match.get('id')), current['label'],
+            [row for row in self.regional_rows(region) if row['candidate_id'] not in BLOCKED_RECORDS])
+        if not row:
+            return result
+        facts = copy.deepcopy(row['annotation'])
+        calculation = calculation_decision(result['observed_facts'],row['candidate'],facts,selected=True)
+        # The regional record is kept; only its blanks come from the same-worded record it replaces.
+        fills = {m:{'value':v,'source':current['native_id']} for m,v in current['values_per_100g'].items()
+            if v is not None and calculation['values_per_100g'].get(m) is None}
+        return {**result, 'source_facts':facts, 'calculation':calculation, 'record_fills':fills,
+            'decision':{'match':copy.deepcopy(row['candidate']), 'source_key':facts['source_key'],
+                'confidence':'strong', 'matched_name':facts['label'], 'reason':'regional_table_same_words'}}
+
+    @lru_cache(maxsize=4)
+    def regional_rows(self,region):
+        prefix = REGIONAL_SOURCE_TABLE[region]
+        return [row for row in self.rows if eligible_record(row['annotation'])
+            and (row['collection'] == COLLECTIONS[region] or row['candidate_id'].startswith(prefix))]
+
+    def _resolve_any_table(self,name,region,original=''):
         original = without_suggestion(original)
         result = self._resolve(name,region,original)
         # Tables without a "chips" record file them as semisweet chocolate; only a miss is retried.
@@ -406,7 +431,9 @@ class MatchingEngine:
                     retry['calculation']['observed_facts']=copy.deepcopy(facts)
                     retry['evaluation_key']=result['evaluation_key']
                     return retry
-        reviewed=None if exact else low_salt_name(name,original) or preferred_name(name,region) or stated_state_name(name,original,decision.get('matched_name') or '')
+        preferred=preferred_name(name,region,original,decision.get('matched_name') or '')
+        # The owner's vegetable stock choice also replaces a record whose label matches the name exactly.
+        reviewed=(preferred if preferred=='average vegetable stock' else None) if exact else low_salt_name(name,original) or preferred or stated_state_name(name,original,decision.get('matched_name') or '')
         if not reviewed and (result['calculation']['kind']!='unresolved' or decision.get('reason')=='non_food'):
             return result
         provider=Catalogue(self)
@@ -588,14 +615,15 @@ class MatchingEngine:
             binding=source_bindings[position] if source_bindings is not None else None
             result=copy.deepcopy(self.resolve_source_identity(name,source,original,binding) if binding is not None
                                  else self.resolve(name,source,original))
-            quantity=effective_quantity(inputs['quantities'][position],original)
-            effective=quantity['weight_g']
             calculation=result['calculation'];sf=result['source_facts'];decision=result['decision']
             selected=sf and calculation['kind']!='unresolved'
+            quantity=effective_quantity(inputs['quantities'][position],original,sf['label'] if selected else '',region=source)
+            effective=quantity['weight_g']
             ignored=bool(decision.get('intentionally_ignored')) or decision.get('reason')=='non_food'
             values=calculation['values_per_100g']
             # Most blanks in a matched record are missing data, not zeros: fill reviewed ones, keep the rest unknown.
-            fills={m:fill for m,fill in RECORD_FILLS.get(sf['native_id'],{}).items() if values.get(m) is None} if selected else {}
+            fills={m:fill for m,fill in {**result.get('record_fills',{}),**RECORD_FILLS.get(sf['native_id'],{})}.items()
+                if values.get(m) is None} if selected else {}
             values={**values,**{m:fill['value'] for m,fill in fills.items()}}
             blank=[m for m in METRICS if values.get(m) is None] if selected or ignored else []
             if ignored:values={**values,**dict.fromkeys(blank,0.0)}

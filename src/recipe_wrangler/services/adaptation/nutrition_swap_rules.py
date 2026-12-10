@@ -21,9 +21,9 @@ RULES = [
     ('wholemeal_bread', r'\b(bread|loaf|slices?|toast|bap|baguette|ciabatta|roll)\b',
      NOT(r'(wholemeal|whole ?wheat|wholegrain|brown|rye|crumb|soda|naan|pitta|pita|tortilla|wrap|gluten|malt|fruit)', r'\bbread\b.*\bwhite\b|\bwhite\b.*\bbread\b|^bread\b'),
      r'(?=.*\bbread\b)(?=.*\b(wholemeal|whole ?wheat|wholegrain)\b)(?!.*\b(flour|mix|gluten|dough|crumbs?|crisp|crispbread|rusks?|crackers?|toast)\b)', 1.0, 'fibre_g', 'use wholemeal bread in place of white bread', None),
-    ('half_wholemeal_flour', r'\bflour\b', NOT(r'(wholemeal|whole ?wheat|wholegrain|brown|rye|corn|rice|potato|almond|gluten|self)', r'\bflour\b.*\b(white|plain|wheat)\b|^flour\b'),
-     r'(?=.*\bflour\b)(?=.*\b(wholemeal|whole ?wheat|wholegrain)\b)(?!.*\b(rye|spelt|bread|pasta)\b)', 0.5, 'fibre_g',
-     'replace half the white flour with wholemeal flour', None),
+    ('wholemeal_flour', r'\bflour\b', NOT(r'(wholemeal|whole ?wheat|wholegrain|brown|rye|corn|rice|potato|almond|gluten|self)', r'\bflour\b.*\b(white|plain|wheat)\b|^flour\b'),
+     r'(?=.*\bflour\b)(?=.*\b(wholemeal|whole ?wheat|wholegrain)\b)(?!.*\b(rye|spelt|bread|pasta)\b)', 1.0, 'fibre_g',
+     'use wholemeal flour in place of white flour', None),
     ('wholewheat_couscous', r'\bcous ?cous\b', NOT(r'(wholemeal|whole ?wheat|wholegrain)', r'\bcous ?cous\b'),
      r'(?=.*\bcous ?cous\b)(?=.*\b(wholemeal|whole ?wheat|wholegrain)\b)', 1.0, 'fibre_g', 'use wholewheat couscous', None),
     ('cream_to_reduced_creme_fraiche', r'\b(double|whipping|heavy|single|cooking)?\s*cream\b',
@@ -143,7 +143,7 @@ def compatible_state(base_label, target_label, rule):
     if rule in PULSE_RULES:
         return True
     base, target = states(base_label), states(target_label)
-    if rule in ('wholemeal_pasta', 'brown_rice', 'half_wholemeal_flour', 'wholewheat_couscous'):
+    if rule in ('wholemeal_pasta', 'brown_rice', 'wholemeal_flour', 'wholewheat_couscous'):
         # "dried" means uncooked for grains, never a concentrate.
         base, target = base - {'concentrate'}, target - {'concentrate'}
     return base == target
@@ -154,7 +154,7 @@ ALREADY = r'\b(skinless|skin removed|without skin|wholemeal|whole ?wheat|wholegr
 # Nutrients each swap is meant to change; any other score nutrient falling by >50% means a different product.
 INTENDED = {'fibre': {'fibre_g', 'saturated_fat_g', 'energy_kcal'}, 'fat': {'saturated_fat_g', 'energy_kcal'}, 'fat_salt': {'saturated_fat_g', 'energy_kcal', 'sodium_mg'},
             'salt': {'sodium_mg'}, 'sugar_salt': {'sugar_g', 'sodium_mg'}}
-KIND = {'wholemeal_pasta': 'fibre', 'brown_rice': 'fibre', 'wholemeal_bread': 'fibre', 'half_wholemeal_flour': 'fibre',
+KIND = {'wholemeal_pasta': 'fibre', 'brown_rice': 'fibre', 'wholemeal_bread': 'fibre', 'wholemeal_flour': 'fibre',
         'wholewheat_couscous': 'fibre', 'reduced_salt_stock': 'salt', 'reduced_salt_soy': 'salt', 'no_salt_canned_pulses': 'salt',
         'reduced_sugar_salt_baked_beans': 'sugar_salt', 'low_sodium_salt': 'salt',
         'ketchup_reduced_sugar': 'sugar_salt', 'jam_reduced_sugar': 'sugar_salt', 'flavoured_yogurt_to_plain': 'sugar_salt', 'tuna_in_water': 'fat',

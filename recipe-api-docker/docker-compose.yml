@@ -1,7 +1,7 @@
 name: recipe-wrangler-api
 services:
   recipe-wrangler-api:
-    image: wisefood/recipe-wrangler:matching-2026-11-30-v47
+    image: wisefood/recipe-wrangler:matching-2026-12-10-v50
     container_name: recipe-wrangler-api
     network_mode: host
     # Bound to localhost after the 2026-11-09 Elasticsearch wipe; reach it via ssh -L 8001:localhost:8001
@@ -12,6 +12,7 @@ services:
       NUTRITION_MATCHING_RELEASE: ${NUTRITION_MATCHING_RELEASE:-2026-10-27-v11}
       MATCHING_PROJECTION_WORKER_ENABLED: ${MATCHING_PROJECTION_WORKER_ENABLED:-1}
       NUTRITION_MATCHING_ASSET_ROOT: /app
+      ADAPT_SWAP_REVIEW: "1"
       HF_HUB_OFFLINE: "1"
       HF_HUB_DISABLE_PROGRESS_BARS: "1"
       TOKENIZERS_PARALLELISM: "false"

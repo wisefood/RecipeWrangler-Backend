@@ -26,7 +26,7 @@ class EnhancementRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     region: Region
-    mode: Literal["nutrition", "sustainability", "cost"] = "nutrition"
+    mode: Literal["nutrition", "sustainability"] = "nutrition"
     goal_nutrients: List[str] = Field(default_factory=list, max_length=20,
         description="Optional energy, sugar, saturated_fats or sodium goals. Meaningful nutrient reductions may qualify within the same Nutri-Score grade.")
     constraints: ComparisonConstraints = Field(default_factory=ComparisonConstraints)
@@ -289,7 +289,7 @@ class AdaptationResponse(BaseModel):
 
     model_config = ConfigDict(extra="allow")
     recipe_id: str
-    mode: Literal["nutrition", "sustainability", "cost", "time"]
+    mode: Literal["nutrition", "sustainability", "combined"]
     region: Region
     version: str
     status: Literal["adapted", "no_suggestion", "not_scored", "not_suitable_for_user", "pending"]
@@ -303,3 +303,9 @@ class AdaptationResponse(BaseModel):
     swap: dict | list | None = None
     benefit: dict | None = None
     provenance: dict | None = None
+    nutrients_per_serving: dict | None = Field(None, description="{before, after} of the adapted recipe; null when it cannot be recalculated.")
+    nutri_score: dict | None = Field(None, description="{before, after} letters; after is null when a food is only added beside the recipe.")
+    serve_with: dict | None = Field(None, description="{food, grams_per_serving, gap, explanation, note}: the recipe is unchanged and this food "
+                                    "adds what it lacks (fibre, protein or fruit and vegetables); status is no_suggestion, reason_code serve_with.")
+    alternatives: list[dict] | None = Field(None, description="Similar recipes that do better on the goal, each with its nutrients_per_serving: "
+                                            "when there is no usable swap.")

@@ -214,7 +214,8 @@ def test_low_sodium_salt_row_matches_plain_salt_only():
 
 def test_oil_and_butter_cut_rules_match_the_right_foods():
     import re
-    rules = {c: (lab, line) for c, lab, line, *_ in sg.AMOUNT_RULES}
+    assert sg.AMOUNT_RULES == []  # owner, 9 Dec: no 'use less' suggestions
+    rules = {c: (lab, line) for c, lab, line, *_ in sg.REMOVED_AMOUNT_RULES}
     assert re.search(rules['oil'][0], 'Oil, sunflower, refined', re.I) and re.search(rules['oil'][0], 'Extra virgin olive oil', re.I)
     assert not re.search(rules['oil'][0], 'Tuna in oil, canned', re.I) and not re.search(rules['butter'][0], 'Peanut butter, smooth', re.I)
     assert re.search(rules['butter'][0], 'Butter, 80% fat minimum, unsalted', re.I)
@@ -303,7 +304,7 @@ def test_descriptor_route_keeps_the_same_food():
 
 
 def test_flower_honey_is_cut_and_pepperoni_has_a_row():
-    label_rx = next(lab for cat, lab, *_ in sg.AMOUNT_RULES if cat == 'sugar')
+    label_rx = next(lab for cat, lab, *_ in sg.REMOVED_AMOUNT_RULES if cat == 'sugar')
     assert re.search(label_rx, 'FLOWER HONEY', re.I) and not re.search(label_rx, 'Peas, sugar snap', re.I)
     rule = next(x for x in sg.swap_rules.RULES if x['name'] == 'pepperoni_to_lean_ham')
     assert re.search(rule['target'], 'Ham, turkey breast', re.I) and not re.search(rule['target'], 'Ham, cured', re.I)

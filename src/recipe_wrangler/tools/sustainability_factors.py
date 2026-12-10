@@ -130,7 +130,7 @@ RULES = [  # (regex on lowercased name, food_key, note)
     (r'sugar[- ]snap|mange ?tout|snow peas?', 'garden peas frozen raw', 'approx: pods as garden peas'),
     # 9 Dec gap rules, ranked by grams across stored recipe lines (names the matcher left without a factor); every key already in the catalogue
     (r'mangos?|mangoes', 'mango pulp raw', ''), (r'rhubarb', 'rhubarb stalk raw', ''), (r'dates?|medjool', 'date pulp and peel dried', ''),
-    (r'water ?melon', 'watermelon pulp raw', ''), (r'honeydew|rock ?melon|cantaloupe', 'melon honeydew pulp raw', ''), (r'plums?(?!.*(tomato|jam))', 'plum raw', ''),
+    (r'water ?melon', 'watermelon pulp raw', ''), (r'honeydew', 'melon honeydew pulp raw', ''), (r'plums?(?!.*(tomato|jam))', 'plum raw', ''),
     (r'kiwi ?fruit', 'kiwi fruit pulp and seeds raw', ''), (r'prunes?', 'prune', ''), (r'persimmon', 'persimmon pulp raw', ''), (r'lychee', 'lychee pulp raw', ''),
     (r'broccolini|tenderstem', 'broccoli raw', 'approx: broccolini as broccoli'), (r'bok choy|pak choi|choy sum|chinese cabbage|asian greens', 'chinese cabbage nappa cabbage or bok choy raw', ''),
     (r'silver ?beet', 'swiss chard raw', 'approx: silverbeet is chard'), (r'fennel bulbs?|^fennel$', 'fennel raw', ''), (r'watercress|cress', 'watercress raw', ''),
@@ -139,9 +139,9 @@ RULES = [  # (regex on lowercased name, food_key, note)
     (r'(rump|sirloin|blade|chuck|scotch fillet|porterhouse|t-bone|flank|skirt) steaks?|beef steaks?', 'beef steak or beef steak raw', 'approx: cut-specific beef record where one exists, else generic steak'),
     (r'edamame', 'soybean whole grain', 'approx: edamame as soybean'), (r'desiccated coconut|shredded coconut|coconut flakes', 'coconut kernel dried', ''), (r'^coconut$', 'coconut ripe kernel fresh', ''),
     (r'peanuts?(?! butter| oil)', 'peanut', ''), (r'applesauce|apple sauce', 'apple compote', 'approx'), (r'^(mixed |frozen |stir[- ]fry |steamed |green |salad |assorted )*vegetables?$', 'mixed vegetables frozen raw', 'approx: unspecified vegetables as the frozen mix'),
-    (r'^(firm |mild |white |boneless )*fish( fillets?| steaks?)?$|hoki|tarakihi|snapper|barramundi|john dory|gurnard|monkfish|sea bass|sea bream|basa', 'cod raw', 'approx: unspecified white fish as cod'),
+    (r'^(firm |mild |white |boneless )*fish( fillets?| steaks?)?$|gurnard|sea bass|sea bream|basa', 'cod raw', 'approx: unspecified white fish as cod'),
     (r'soda water|sparkling water|mineral water|tonic water|club soda', 'tap water', 'approx: carbonated water as tap water'),
-    (r'salad greens|mesclun|coleslaw mix|slaw mix', 'mesclun or salads mix of baby leaves', 'approx'), (r'coleslaw', 'coleslaw w sauce prepacked', ''),
+    (r'mesclun|coleslaw mix|slaw mix', 'mesclun or salads mix of baby leaves', 'approx'), (r'coleslaw', 'coleslaw w sauce prepacked', ''),
     (r'salsa', 'tomato sauce for pizza base', 'approx: salsa as tomato sauce'), (r'fettuccine|fettucine|linguine|tagliatelle|pappardelle|penne|rigatoni|fusilli', 'dried pasta raw', ''),
 ]
 # Priority by what the matched record is: stock first (beef stock is not beef), then animal products, then everything else.
@@ -195,16 +195,103 @@ def _key_role(key):
     return _KEY_ROLES[key]
 
 
+# Gap fill (8 Dec 2026): names no rule above covers. Consulted only after them, so no factor that already existed changes.
+# Marked 'approx' where AGRIBALYSE has no record of that food. Used for recipe totals; never a swap source or target in the adaptation route.
+GAP_RULES = [  # (regex, food_key or 'avg:<role>', note); first match wins
+    (r'(soda|sparkling|mineral|warm|ice|iced) water|sparkling (soda|mineral) water', 'tap water', ''),
+    (r'coconut water', 'coconut water', ''), (r'(desiccated|shredded|flaked)? ?coconut( flakes| flesh)?', 'coconut kernel dried', ''),
+    (r'corn chips|tortilla chips|taco shells?', 'corn chips or tortilla chips', ''),
+    (r'creamed corn|baby corn|corn kernels|(whole )?kernel corn|corn cobs?|canned corn|hominy|corn', 'sweet corn canned drained', ''),
+    (r'cornmeal|corn meal|maize grits|masa harina|polenta', 'polenta or maize corn semolina pre cooked dried', ''),
+    (r'broccolini|gai lan', 'broccoli raw', 'approx'),
+    (r'bok ?choy|pak ?cho[iy]|choy sum', 'chinese cabbage nappa cabbage or bok choy raw', ''),
+    (r'silver ?beet( leaves)?|collards?', 'swiss chard raw', ''), (r'watercress', 'watercress raw', ''), (r'arugula', 'roman rocket raw', ''),
+    (r'(cole|kale)?slaw( mix| kit)?', 'white cabbage raw', 'approx: slaw as cabbage'),
+    (r'(salad (greens|mix|vegetables|leaves)|(mixed |green |garden |mixed green )salad|mixed leaves|mesclun|salad|crudités)', 'green salad raw without seasoning', 'approx'),
+    (r'kumara', 'sweet potato raw', ''), (r'beets', 'beetroot raw', ''), (r'kohlrabi', 'turnip cabbage raw', ''), (r'bean ?sprouts?', 'mung bean sprouted or soy spouts raw', ''),
+    (r'bamboo shoots', 'bamboo shoots canned drained', ''), (r'(mixed (frozen )?veg(etable|gie|e)s?|soup vegetables|stir[- ]fry mix|salad or steamed vegetables)', 'mixed vegetables frozen raw', ''),
+    (r'edamame', 'soybean whole grain', 'approx: edamame as soybean'),
+    (r'rhubarb', 'rhubarb stalk raw', ''), (r'watermelon( cubes| flesh)?', 'watermelon pulp raw', ''), (r'rock ?melon|cantaloupe', 'melon cantaloupe ex cavaillon or charentais melon pulp raw', ''),
+    (r'honeydew', 'melon honeydew pulp raw', ''), (r'kiwifruit', 'kiwi fruit pulp and seeds raw', ''), (r'mandarins?|clemengold', 'mandarin pulp raw', ''),
+    (r'grapefruits?', 'grapefruit pulp raw', ''), (r'pomegranate( seeds| arils)?', 'pomegranate pulp and pips raw', ''), (r'papaya|paw ?paw', 'papaya pulp raw', ''),
+    (r'plantains?', 'plantain banana raw', ''), (r'passionfruit', 'passion fruit pulp and pips raw', ''), (r'gooseberr(y|ies)', 'gooseberry raw', ''),
+    (r'blackcurrants?', 'black currant raw', ''), (r'applesauce', 'apple compote', ''), (r'feijoa( flesh)?|boysenberr(y|ies)|tamarillos?', 'avg:fruit', ''),
+    (r'fruit salad', 'fruit salad raw', ''),
+    (r'peanuts', 'peanut', ''), (r'(ground )?(hazelnuts?|halzenuts?)( meal)?', 'hazelnut', ''), (r'pecans?', 'pecan nut', ''), (r'pistachio( kernels)?s?', 'pistachio nut grilled', ''),
+    (r'chestnuts', 'chestnut raw', ''), (r'chia( seeds)?', 'seeds chia dried', ''), (r'(mixed )?seeds|lsa', 'flaxseed', 'approx'), (r'nuts', 'almond with peel', 'approx: nuts as almond'),
+    (r'hoki|blue grenadier', 'blue grenadier raw', ''), (r'snapper|tarakihi|terakihi', 'snapper raw', 'approx'), (r'john dory|dory', 'john dory raw', ''), (r'ling', 'ling raw', ''),
+    (r'carp', 'carp raw farmed', ''), (r'perch', 'european perch raw', ''), (r'monkfish', 'anglerfish raw', ''),
+    (r'tilapia|barramundi', 'nile perch raw', 'approx'), (r'flathead|flounder|walleye', 'avg:fish', ''),
+    (r'(seafood|marinara)( marinara)?( mix)?|seafood', 'avg:fish', ''),
+    (r'fett?uc+ine|linguine|rigatoni|orecchiette|pappardelle|risoni', 'dried pasta raw', ''), (r'bulgar( wheat)?', 'wheat bulgur raw', ''), (r'sorghum', 'sorghum whole raw', ''),
+    (r'english muffins?', 'english muffin prepacked', ''), (r'(wholegrain |wholemeal |grainy |sourdough |dinner )(rolls?|loaf|cob loaf)|sourdough|flatbread|roti', 'bread french bread baguette', 'approx'),
+    (r'gammon', 'cooked ham choice', 'approx'), (r'scotch fillet', 'beef rib steak raw', ''), (r'(beef |pork |lean )?(stew|ground) meat|lean ground meat|meat', 'avg:red_meat', ''),
+    (r'bocconcini( balls)?', 'mozzarella cheese from cow s milk', ''), (r'halou?mi', 'feta cheese from ewe s milk', 'approx'), (r'mascarpone', 'liquid cream 30 fat uht', 'approx'),
+    (r'(vanilla )?(fromage frais|fruche)|quarg', 'fresh cream cheese plain around 3 fat', 'approx'), (r'(vanilla )?custard', 'pastry cream or custard', ''),
+    (r'tzatziki', 'yogurt fermented milk or dairy specialty plain', 'approx'),
+    (r'cilantro', 'coriander fresh', ''), (r'cr[eè]me fra[iî]che', 'liquid cream 30 fat uht', ''),
+    (r'(italian |salad )?dressing|vinaigrette( dressing)?', 'salad dressing prepacked', ''), (r'(green or red )?salsa( sauce)?|enchilada sauce|marinara sauce', 'tomato sauce for pizza base', 'approx'),
+    (r'barbecue sauce', 'barbecue sauce prepacked', ''), (r'tamari|hoisin( sauce)?|kecap manis|teriyaki( sauce| marinade)?|worcestershire( sauce)?', 'soy sauce prepacked', 'approx'),
+    (r'miso( paste)?', 'miso', ''), (r'golden syrup', 'sugar white', 'approx'), (r'molasses', 'cane molasses', ''), (r'vanilla (extract|essence)', 'vanilla aqueous extract', ''),
+]
+GAP = [(re.compile(r'(?<![a-z])(?:' + rx + r')(?:e?s)?(?![a-z])'), key, note) for rx, key, note in GAP_RULES]
+
+
+# Ready products. AGRIBALYSE publishes most of these only with a reheating or baking scenario, so they are outside the no-preparation
+# catalogue; the values are copied from AGRIBALYSE 3.2 (Synthese sheet) and are estimates for recipe totals only.
+READY_RULES = [  # (regex, kg CO2e/kg, AGRIBALYSE record or stand-in); first match wins
+    (r'(cream of )?mushroom soup', 3.69, 'Soup, mushrooms, prepacked'), (r'(cream of )?chicken (noodle )?soup', 0.91, 'Soup, chicken and vermicelli'),
+    (r'tomato\b.*\bsoup', 0.43, 'Soup, tomatoes, prepacked'), (r'pumpkin soup', 0.77, 'Soup, pumpkin, prepacked'),
+    (r'onion soup', 2.32, 'Soup, onions, prepacked'), (r'minestrone( soup)?', 1.67, 'Soup, minestrone, prepacked'),
+    (r'(vegetable |condensed )?soup(?! vegetables)', 0.50, 'Soup, mixed vegetables, prepacked'),
+    (r'puff pastry', 3.93, 'Puff pastry, raw'), (r'(strudel|filo|phyllo) (dough|pastry)', 1.90, 'Phyllo or filo dough, raw'),
+    (r'(pie crust|short ?crust( pastry)?)', 3.59, 'Short crust pastry, raw'),
+    (r'(pizza (dough|base)(es|s)?)', 1.40, 'stand-in: French bread'), (r'sponge fingers|ladyfingers', 2.20, 'Biscuit, sponge fingers or lady fingers'),
+    (r'sponge( cake)?', 2.94, 'Soft cake, plain'), (r'fruit cake', 3.28, 'Fruit cake'), (r'(\w+ )?biscuits?', 3.59, 'Biscuit, cookie'),
+    (r'marshmallows?', 1.52, 'Candies, marshmallows'), (r'meringues?', 2.05, 'Meringue'),
+    (r'(wonton|dumpling) wrappers?', 1.30, 'stand-in: fresh egg pasta'), (r'ravioli|tortellini', 3.62, 'Fresh pasta, stuffed with cheese'),
+    (r'falafels?( mix)?', 1.44, 'Falafel, prepacked'), (r'bolognese sauce', 13.20, 'Tomato sauce with meat or Bolognese'),
+    (r'(sweet )?chill?i sauce', 1.23, 'stand-in: sweet and sour sauce'), (r'curry paste', 1.07, 'stand-in: curry sauce'),
+    (r'harissa( paste)?', 1.36, 'Harissa, prepacked'), (r'white sauce', 2.33, 'Bechamel sauce'), (r'cranberry sauce', 1.63, 'stand-in: cranberry'),
+    (r'mirin', 1.33, 'stand-in: cider'), (r'(alcoholic )?cider(?! vinegar)', 1.33, 'Cider'), (r'rum|brandy', 1.26, 'Rum'), (r'beer|stout', 1.35, 'Beer'),
+    (r'granola', 2.55, 'Muesli'), (r'cereal', 3.40, 'Breakfast cereals'), (r'okra', 2.03, 'Okra, cooked'),
+    (r'(gluten[- ]free )?baking mix', 1.00, 'stand-in: wheat flour'), (r'(hot )?liquid', 0.0, 'stand-in: water'),
+    (r'currants', 2.00, 'stand-in: raisin'), (r'lemongrass|fresh herbs|herbs', 1.03, 'stand-in: fresh herb'),
+    (r'(diced )?green chil(e|i|li)(e?s)?', 0.71, 'Chili pepper, raw'),
+]
+READY = [(re.compile(r'(?<![a-z])(?:' + rx + r')(?![a-z])'), cf, record) for rx, cf, record in READY_RULES]
+
+
+def ready_factor(name):
+    n = name.lower()
+    return next(((cf, 'estimate', record) for rx, cf, record in READY if rx.search(n)), (None, None, None))
+
+
+MEAT_FREE = re.compile(r'vegetarian|vegan|meat[- ]?free|meatless|plant[- ]based')
+
+
+def gap_factor(name):
+    """(kg CO2e/kg, source, record) from the gap table, or (None, None, None). Exact records are 'agribalyse', the rest 'estimate'."""
+    n = name.lower()
+    for rx, key, note in GAP:
+        if rx.search(n):
+            if key.startswith('avg:'):
+                if MEAT_FREE.search(n):
+                    break  # 'meat-free mince' is not the red meat average
+                cf = role_averages()[key[4:]]
+                return cf, 'estimate', key[4:]
+            return _REFS[key], 'estimate' if note else 'agribalyse', key
+    return ready_factor(name)
+
+
 # Generalised fallback for names no rule covers: the average factor of the catalogue's plain records with the same culinary role
 # (fruit -> fruit average, vegetable -> vegetable average ...), clearly marked as an estimate.
 _ROLE_AVG = None
 
 
-def role_average(name):
+def role_averages():
     global _ROLE_AVG
     from recipe_wrangler.services.adaptation.food_roles import role_of
-    if re.search(r'vegetarian|vegan|meat[- ]?free|meatless|plant[- ]based', name.lower()):
-        return None, None  # a meat role average would invert a vegetarian dish
     if _ROLE_AVG is None:
         acc = {}
         for key, cf in json.loads(KEYS.read_text()):
@@ -212,6 +299,14 @@ def role_average(name):
             if role and role not in ('ready_dish', 'baby_food', 'stock') and (role == 'beverage' or key.endswith(' raw') or ' raw ' in key):
                 acc.setdefault(role, []).append(cf)
         _ROLE_AVG = {r: sum(v) / len(v) for r, v in acc.items() if len(v) >= 3}
+    return _ROLE_AVG
+
+
+def role_average(name):
+    from recipe_wrangler.services.adaptation.food_roles import role_of
+    if MEAT_FREE.search(name.lower()):
+        return None, None  # a meat role average would invert a vegetarian dish
+    _ROLE_AVG = role_averages()
     role = role_of(name)
     return (role, _ROLE_AVG[role]) if role in _ROLE_AVG else (None, None)
 
@@ -241,7 +336,7 @@ def concito_factor(name, region):
     return None
 
 
-COMPOSITE = re.compile(r'\b(dough|cakes?|soups?|pies?|stews?|casseroles?|filling|pizza|sandwich\w*|marinade)\b', re.I)
+COMPOSITE = re.compile(r'\b(dough|cakes?|soups?(?! vegetables)|pies?|stews?(?! meat)|casseroles?|filling|pizza|sandwich\w*|marinade)\b', re.I)
 
 
 def factor_for(name, weight_g=0.0, region=None):
@@ -253,12 +348,15 @@ def factor_for(name, weight_g=0.0, region=None):
         key = 'sweet pepper green yellow or red raw' if weight_g > 10 else 'black pepper powder'
         return _REFS[key], 'agribalyse', key
     if COMPOSITE.search(n):
-        return None, None, None  # a dough, cake or soup is not its main ingredient
+        return ready_factor(n)  # a dough, cake or soup is not its main ingredient
     key = map_name(n)[0]
     if key in _REFS and not (re.search(r'\bsauce\b', n) and _key_role(key) == 'herb_spice'):  # 'paprika sauce' is not the spice
         return _REFS[key], 'agribalyse', key
     cf = concito_factor(n, region)
     if cf is not None:
         return cf, 'concito', n
+    cf, source, record = gap_factor(n)
+    if cf is not None:
+        return cf, source, record
     role, cf = role_average(n)
     return (cf, 'estimate', role) if cf is not None else (None, None, None)

@@ -62,7 +62,8 @@ def factor_route(name, weight_g, region='eu', label='', candidate_id=''):
         cf, rec = _codes()[code]
         return cf, 'agribalyse', 'ciqual_code_join', rec
     if COMPOSITE.search(name) or COMPOSITE.search(label):
-        return None, None, 'composite_unscored', None  # a dough, cake or soup is not its main ingredient
+        cf, source, rec = FM.ready_factor(name)  # a dough, cake or soup is not its main ingredient
+        return (cf, source, 'ready_product', rec) if cf is not None else (None, None, 'composite_unscored', None)
     order = (('label_rule', label), ('name_rule', name)) if len(content_words(name)) <= 1 else (('name_rule', name), ('label_rule', label))
     for route, text in order:  # a bare word ('cheese') defers to the matcher's more specific record ('Cheese, cottage')
         if text:
@@ -72,6 +73,9 @@ def factor_route(name, weight_g, region='eu', label='', candidate_id=''):
     cf = FM.concito_factor(name, region)
     if cf is not None:
         return cf, 'concito', 'concito_fallback', name
+    cf, _, rec = FM.gap_factor(name)
+    if cf is not None:
+        return cf, 'estimate', 'gap_rule', rec  # 'estimate' here: totals only, never swapped
     role, cf = FM.role_average(name)
     return (cf, 'estimate', 'role_average', role) if cf is not None else (None, None, 'none', None)
 
@@ -100,14 +104,15 @@ def cook_label(label, source_line):
 
 
 def half_line(old, weight_after_g):
-    """Half the meat stays, the same weight of cooked lentils is added: '225g chicken fillets, diced, plus 225g cooked lentils'."""
+    """Half the meat stays, the same weight of cooked lentils is added, as two lines in one entry ('225g chicken fillets, diced\\n225g cooked lentils'):
+    a parser merges 'and'/'plus' lines into one food."""
     lead = L.QTY_PREFIX.match(old).group(1)
     rest = re.sub(r'\([^)]*\)', '', old[len(lead):])
     rest = re.sub(r'^\s*/\s*[\d.,½¼¾⅓⅔ ]+\s*(oz|lb|lbs|g)\.?\s*(of\s+)?', '', rest)  # the second unit of '500g / 17 1/2 oz.' would go stale
     rest = re.sub(r'^\s*(of\s+)?((small|medium|large)\s+)?', '', rest.strip(), flags=re.I)
     rest = re.sub(r'\s+,', ',', re.sub(r'\s+', ' ', rest)).strip(' ,.')
     g = f'{max(5, round(weight_after_g / 5) * 5)}g'
-    return f'{g} {rest}, plus {g} cooked lentils'
+    return f'{g} {rest}\n{g} cooked lentils'
 
 
 def co2_sentence(change, before, after):
@@ -127,7 +132,14 @@ def _row(case, region, status, reason_code=None, **extra):
                 provenance={'source': SOURCE}, **extra)
 
 
-def adapt_recipe(case, snapshot, recipe, records, region, item_factor=None, label_factor=None, pool=None, allergens=(), diet=None):
+def named_price_ok(price_ok):
+    """`price_ok` for the engine's record labels: priced under the cook's name, as the stored swap is."""
+    if price_ok is None:
+        return None
+    return lambda changes: price_ok([dict(c, candidate_label=cook_label(c['candidate_label'], c.get('source_line'))) for c in changes])
+
+
+def adapt_recipe(case, snapshot, recipe, records, region, item_factor=None, label_factor=None, pool=None, allergens=(), diet=None, price_ok=None):
     """case: {recipe_id, title, region: nutrition source}; region: IE, HU, SI or EU. Returns a recipe_adaptations-shaped dict."""
     applied = {'allergens': list(allergens), 'diet': diet}
     lines = [i.original_text or i.name or '' for i in snapshot.ingredients]
@@ -136,12 +148,17 @@ def adapt_recipe(case, snapshot, recipe, records, region, item_factor=None, labe
         return _row(case, region, 'not_suitable_for_user', 'recipe_breaks_user_restriction', offending=own, applied_restrictions=applied)
     source = case['region']
     out = sa.adapt(case, snapshot, recipe, records, item_factor or (lambda n, w, lab, cid: item_factor_for(n, w, source, lab, cid)),
-                   label_factor or label_factor_for, pool=pool, allergens=allergens, diet=diet)
+                   label_factor or label_factor_for, pool=pool, allergens=allergens, diet=diet, price_ok=named_price_ok(price_ok))
     if out['status'] == 'not_scored':
         return _row(case, region, 'not_scored', out['reason'], applied_restrictions=applied)
     if out['status'] != 'adapted':
         return _row(case, region, 'no_suggestion', out.get('why_no_suggestion'), applied_restrictions=applied)
-    c = out['candidates'][0]
+    return candidate_row(case, region, snapshot, recipe, out, out['candidates'][0], applied)
+
+
+def candidate_row(case, region, snapshot, recipe, out, c, applied):
+    """The adapted row for one candidate of `sa.adapt` (`out`)."""
+    lines = [i.original_text or i.name or '' for i in snapshot.ingredients]
     name = cook_label(c['to_label'], c['source_line'])
     old = next(i for i in snapshot.ingredients if i.position == c['position'])
     old_text = old.original_text or old.name
@@ -171,7 +188,7 @@ def adapt_recipe(case, snapshot, recipe, records, region, item_factor=None, labe
     return row
 
 
-def adapt_active_recipe(recipe_id, region, allergens=(), diet=None):
+def adapt_active_recipe(recipe_id, region, allergens=(), diet=None, price_ok=None):
     """Load the recipe's active regional profile (as the nutrition route does) and adapt it. Read-only."""
     from recipe_wrangler.repositories import matching_store as store
     from recipe_wrangler.tools import fetch_recipe_info as fetch
@@ -196,6 +213,6 @@ def adapt_active_recipe(recipe_id, region, allergens=(), diet=None):
         key = (snapshot.release_id, source)
         if key not in _POOLS:
             _POOLS[key] = sa._pool(records, source, label_factor_for)
-        return adapt_recipe(case, snapshot, recipe, records, region.upper(), pool=_POOLS[key], allergens=allergens, diet=diet)
+        return adapt_recipe(case, snapshot, recipe, records, region.upper(), pool=_POOLS[key], allergens=allergens, diet=diet, price_ok=price_ok)
     except ComparisonLoadError as error:
         return _row(case, region.upper(), 'failed', error.reason)

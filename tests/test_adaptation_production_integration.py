@@ -224,7 +224,7 @@ def test_enhance_api_uses_existing_region_mapping_and_new_pipeline(monkeypatch, 
     app = FastAPI()
     app.include_router(router)
     with TestClient(app) as client:
-        response = client.post("/api/v1/recipes/recipe-1/adapt/enhance", json={"region": region, "mode": "cost"})
+        response = client.post("/api/v1/recipes/recipe-1/adapt/enhance", json={"region": region, "mode": "nutrition"})
     assert response.status_code == 200
     assert run.call_args.args == ("recipe-1", source)
     assert run.call_args.kwargs["cost_country"] == region

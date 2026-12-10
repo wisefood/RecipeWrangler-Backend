@@ -30,7 +30,7 @@ def test_nutri_score_e_explains_drivers_and_improve_route() -> None:
     assert explanation is not None
     assert explanation["grade"] == "E"
     assert explanation["main_negative_drivers"][0]["factor"] == "sugar"
-    assert explanation["improve_endpoint"].endswith("/recipe-1/adapt/suggestions")
+    assert explanation["improve_endpoint"].endswith("/recipe-1/adaptations")
 
 
 def test_low_confidence_profile_requires_disclaimer() -> None:

@@ -370,6 +370,22 @@ def update_recipe_in_neo4j(
     return True
 
 
+def set_recipe_cost(recipe_id: str, pipeline_trace: dict | None) -> None:
+    """Store the EU cost facet as the recipe's main cost category."""
+    profile = ((pipeline_trace or {}).get("profiling") or {}).get("cost_profile") or {}
+    facet = next((f for f in profile.get("cost_facet") or [] if f.get("region") == "EU"), None)
+    if not facet:
+        return
+    with driver.session() as session:
+        session.run(
+            """MATCH (r:Recipe {recipe_id: $id})
+            SET r.cost_category = $category, r.cost_category_code = $code,
+                r.cost_category_status = $status, r.cost_price_coverage = $coverage""",
+            {"id": recipe_id, "category": facet.get("category"), "code": facet.get("category_code"),
+             "status": facet.get("status"), "coverage": facet.get("priced_weight_coverage")},
+        )
+
+
 def upsert_recipe_to_neo4j(
     recipe_id: str,
     title: str,

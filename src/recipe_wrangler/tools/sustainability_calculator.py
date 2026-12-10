@@ -6,10 +6,10 @@ from typing import Dict, List, Optional, Tuple
 from langchain.tools import tool
 
 from recipe_wrangler.schemas import RecipeState
-from recipe_wrangler.tools.sustainability_factors import factor_for
+from recipe_wrangler.tools.sustainability_factors import INDICATOR_NAMES, INDICATORS, factor_for
 
 SOURCE_LABEL = {"agribalyse": "AGRIBALYSE 3.2", "concito": "CONCITO v1.2 (fallback)", "estimate": "role average (estimate)"}
-POLICY_VERSION = "agribalyse-3.2-reviewed-name-mapping-v1"
+POLICY_VERSION = "agribalyse-3.2-reviewed-name-mapping-v2"
 MIN_SCORED_SHARE = 0.95  # of recipe weight; below this a recipe has no footprint
 
 
@@ -113,6 +113,21 @@ def sustainability_tool_vector(
     for detail in details:
         detail["recipe_sustainability_status"] = recipe_status
 
+    # Other AGRIBALYSE indicators: only for AGRIBALYSE-matched lines (fallbacks have none), so totals cover agribalyse_mass_share.
+    per_ingredient = [
+        dict(zip(INDICATOR_NAMES, (d["weight_g"] / 1000.0 * v for v in INDICATORS[d["matched_sustainability_ingredient"]])))
+        if d["sustainability_match_confidence"] == "source_reviewed" else None
+        for d in details
+    ]
+    total_g = sum(weights)
+    indicators = {
+        "per_ingredient": per_ingredient,
+        "totals": {k: sum(p[k] for p in per_ingredient if p) for k in INDICATOR_NAMES},
+        "agribalyse_mass_share": sum(d["weight_g"] for d, p in zip(details, per_ingredient) if p) / total_g if total_g else None,
+        "units": {"ef_score_mpt": "mPt (EF 3.1 single score)", "land_use_pt": "Pt (soil quality index)",
+                  "water_scarcity_m3_deprived": "m3 world-eq deprived (AWARE)"},
+    }
+
     return {
         "title": title,
         "details": details,
@@ -127,6 +142,7 @@ def sustainability_tool_vector(
         "source_sustainability": SOURCE_LABEL["agribalyse"] + (" + fallback" if sources & {"concito", "estimate"} else ""),
         "sustainability_policy": POLICY_VERSION,
         "sustainability_status": recipe_status,
+        "indicators": indicators,
     }
 
 

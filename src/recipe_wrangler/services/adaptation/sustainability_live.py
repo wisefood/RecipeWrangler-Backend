@@ -153,7 +153,12 @@ def adapt_recipe(case, snapshot, recipe, records, region, item_factor=None, labe
         return _row(case, region, 'not_scored', out['reason'], applied_restrictions=applied)
     if out['status'] != 'adapted':
         return _row(case, region, 'no_suggestion', out.get('why_no_suggestion'), applied_restrictions=applied)
-    c = out['candidates'][0]
+    return candidate_row(case, region, snapshot, recipe, out, out['candidates'][0], applied)
+
+
+def candidate_row(case, region, snapshot, recipe, out, c, applied):
+    """The adapted row for one candidate of `sa.adapt` (`out`)."""
+    lines = [i.original_text or i.name or '' for i in snapshot.ingredients]
     name = cook_label(c['to_label'], c['source_line'])
     old = next(i for i in snapshot.ingredients if i.position == c['position'])
     old_text = old.original_text or old.name

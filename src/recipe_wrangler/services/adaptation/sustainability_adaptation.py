@@ -158,11 +158,22 @@ def _pool(records, region, label_factor):
     return out
 
 
-def adapt(case, snapshot, recipe, records, item_factor, label_factor, use_table=True, use_search=True, pool=None, allergens=(), diet=None, price_ok=None):
+def distinct(cands):
+    """The first candidate per ingredient and food word."""
+    seen, uniq = set(), []
+    for c in cands:
+        k = (c['position'], (re.findall(r'[a-z]+', c['to_label'].lower()) or [''])[0])
+        if k not in seen:
+            seen.add(k); uniq.append(c)
+    return uniq
+
+
+def adapt(case, snapshot, recipe, records, item_factor, label_factor, use_table=True, use_search=True, pool=None, allergens=(), diet=None, price_ok=None, keep_all=False):
     """One recipe. item_factor(name, weight_g, label, candidate_id) returns (kg CO2e/kg, source) or (None, None); label_factor(label, candidate_id) returns kg CO2e/kg or None.
     Only the primary source ('agribalyse') may be the swapped food; fallback factors (CONCITO, role averages) just complete the total.
     allergens/diet: the user's own restrictions; a target that hits them is rejected whether or not the recipe already has the food.
-    price_ok(changes): the user's price limit; a target over it is rejected, so the next one in line is tried."""
+    price_ok(changes): the user's price limit; a target over it is rejected, so the next one in line is tried.
+    keep_all: every target that passes, not the first per rule and not the top 8, so a later user filter still has the next one in line."""
     region, serves = case['region'], snapshot.serves or 1
     out = dict(recipe_id=case['recipe_id'], title=case['title'], region=region, serves=serves)
     items = []
@@ -214,7 +225,7 @@ def adapt(case, snapshot, recipe, records, item_factor, label_factor, use_table=
                           reason=reason, indicative=route.removeprefix('table:') in rules.INDICATIVE, edible_fraction=edible if edible != 1.0 else None, to_dataset=r.get('dataset'), weight_before_g=round(w, 1), weight_after_g=round(w * 0.5 if partial else new_w, 1), partial=partial,
                           from_cf=cf, to_cf=r['cf'], candidate_id=r.get('candidate_id'), to_values=r.get('v'), saved_per_serving=round(saved / serves, 4), saved_share=round(saved / total, 3),
                           changes_dish_identity=bool(re.search(r'\b' + re.escape((re.findall(r'[a-z]{3,}', label.lower()) or ['~'])[0]), title.lower()))))
-        return True
+        return not keep_all  # True ends the caller's search
 
     for item, w, cf, src in items:
         if cf is None or w <= 0 or w / 1000 * cf < HOTSPOT_SHARE * total:
@@ -302,12 +313,8 @@ def adapt(case, snapshot, recipe, records, item_factor, label_factor, use_table=
                         if judge(item, w, ref_cf, label, r, 1.0, 'search:related_food', 'a related food with a clearly lower footprint'):
                             break
     cands.sort(key=lambda c: -c['saved_per_serving'])
-    seen, uniq = set(), []
-    for c in cands:
-        k = (c['position'], (re.findall(r'[a-z]+', c['to_label'].lower()) or [''])[0])
-        if k not in seen:
-            seen.add(k); uniq.append(c)
-    out.update(hotspots=hotspots, rejected=rejected, rejected_examples=rej_examples, candidates=uniq[:8])
+    uniq = cands if keep_all else distinct(cands)
+    out.update(hotspots=hotspots, rejected=rejected, rejected_examples=rej_examples, candidates=uniq if keep_all else uniq[:8])
     if not uniq:
         out['why_no_suggestion'] = why_no_suggestion(hotspots, rejected)
     return dict(out, status='adapted' if uniq else 'no_candidate')

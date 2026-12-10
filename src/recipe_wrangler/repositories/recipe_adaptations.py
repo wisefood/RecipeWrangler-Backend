@@ -64,3 +64,35 @@ def set_answer(recipe_id: str, mode: str, region: str, answer: dict) -> None:
     with get_engine().begin() as conn:
         conn.execute(text("UPDATE recipe_adaptations SET answer = CAST(:a AS jsonb) WHERE recipe_id = :r AND mode = :m AND region = :g"),
                      {"a": json.dumps(answer), "r": recipe_id, "m": mode, "g": region})
+
+
+def get_candidates(recipe_id: str, region: str) -> dict | None:
+    """All stored swap candidates of a recipe in one region; None when absent or the table is not migrated yet."""
+    try:
+        with get_engine().connect() as conn:
+            row = conn.execute(text("SELECT data FROM recipe_swap_candidates WHERE recipe_id = :r AND region = :g"),
+                               {"r": recipe_id, "g": region}).first()
+    except Exception:
+        return None
+    return row[0] if row else None
+
+
+def set_candidates(recipe_id: str, region: str, run_id: str, data: dict) -> None:
+    import json
+    with get_engine().begin() as conn:
+        conn.execute(text("INSERT INTO recipe_swap_candidates (recipe_id, region, run_id, data) VALUES (:r, :g, :n, CAST(:d AS jsonb)) "
+                          "ON CONFLICT (recipe_id, region) DO UPDATE SET run_id = excluded.run_id, data = excluded.data, created_at = now()"),
+                     {"r": recipe_id, "g": region, "n": run_id, "d": json.dumps(data, default=str)})
+
+
+def get_review(key: str) -> dict | None:
+    with get_engine().connect() as conn:
+        row = conn.execute(text("SELECT verdict FROM adaptation_swap_reviews WHERE key = :k"), {"k": key}).first()
+    return row[0] if row else None
+
+
+def set_review(key: str, verdict: dict) -> None:
+    import json
+    with get_engine().begin() as conn:
+        conn.execute(text("INSERT INTO adaptation_swap_reviews (key, verdict) VALUES (:k, CAST(:v AS jsonb)) ON CONFLICT (key) DO NOTHING"),
+                     {"k": key, "v": json.dumps(verdict)})

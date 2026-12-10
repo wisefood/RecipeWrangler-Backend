@@ -111,7 +111,7 @@ def compute_adaptation_row(recipe_id, mode, region, allergens=(), diet=None, bac
     if time == 'faster':
         row = _faster_row(recipe_id, mode, str(region).upper(), allergens, diet)
     else:
-        row = _swap_row(recipe_id, mode, region, allergens, diet, background)
+        row = _swap_row(recipe_id, mode, region, allergens, diet, background, cost, time)
     if row is None or row['status'] == PENDING:
         return row
     # only where there is a swap to replace: a fresh search never adds one the default answer lacks
@@ -241,11 +241,12 @@ def _addition_only(row):
     return bool(changes) and all('addition' in c or str(c.get('category')).startswith('add_') for c in changes)
 
 
-def _swap_row(recipe_id, mode, region, allergens, diet, background):
+def _swap_row(recipe_id, mode, region, allergens, diet, background, cost='any', time='any'):
     """The adaptation row for one recipe, mode and region, or None when nothing is stored and the mode has no engine.
     `background` is a task scheduler (FastAPI's BackgroundTasks.add_task): with it, a recipe with no stored row answers `pending`
     and the engine runs after the response; without it, the engine runs inline."""
     from recipe_wrangler.repositories.recipe_adaptations import get_adaptation, get_any_adaptation
+    from . import stored_swaps
     from .nutrition_adaptation import restrict_stored_row
     live, recompute_when_restricted, why = MODES[mode]
     restricted = bool(allergens or diet)
@@ -255,6 +256,14 @@ def _swap_row(recipe_id, mode, region, allergens, diet, background):
         fallback = get_any_adaptation(recipe_id, mode)
         if fallback is not None:
             row = dict(fallback, requested_region=region, region_fallback=True)
+    if restricted and stored_swaps.enabled():
+        if row is not None and row['status'] == 'adapted':
+            checked = restrict_stored_row(row, allergens, diet)  # the reviewed default swap, when it fits everything the user asked
+            if checked['status'] == 'adapted' and _fits(recipe_id, checked, cost, time):
+                return checked
+        picked = stored_swaps.pick(recipe_id, mode, region, allergens, diet, cost, time)
+        if picked is not None:  # None: nothing stored for this recipe and region, so answer as without the table
+            return picked
     if restricted and recompute_when_restricted and row is not None and row['status'] == 'adapted':
         checked = restrict_stored_row(row, allergens, diet)  # the stored rewrite when it passes; otherwise the engine looks again
         if checked['status'] == 'adapted':

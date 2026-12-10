@@ -983,6 +983,21 @@ def gate_restrictions(candidates, texts, allergens=(), diet=None):
                 c.update(status='rejected_restriction', reasons=['restriction:' + b for b in bad])
 
 
+def adaptation_of(best):
+    """The `adaptation` block of one qualifying candidate."""
+    keys = ('position', 'operation', 'category', 'source_line', 'matched_label', 'candidate_label', 'candidate_id', 'candidate_dataset',
+            'weight_before_g', 'weight_after_g', 'reduction_fraction', 'reason', 'tip', 'route', 'per_100g', 'cross_database', 'changes_dish_identity')
+    parts = best['changes'] if best['operation'] == 'COMBINED' else [best]
+    return {
+        'changes': [{k: c.get(k) for k in keys if c.get(k) is not None} for c in parts],
+        'tips': list(dict.fromkeys(c['tip'] for c in parts if c.get('tip'))),
+        'before_per_serving': compact(best['before_per_serving']), 'after_per_serving': compact(best['after_per_serving']),
+        'grade_before': best['grade_before'], 'grade_after': best['grade_after'],
+        'score_before': best['score_before'], 'score_after': best['score_after'], 'gates': best['gates'],
+        'calculation': 'production compare_raw_part (same-amount product/part swap)' if best['operation'] in ('REPLACE_PRODUCT_VARIANT', 'REPLACE_INGREDIENT')
+        else 'analysis recalculation from the baseline snapshot (baseline totals, grade and FVL share reproduced exactly first)'}
+
+
 def adapt_snapshot(case, screen, snapshot, profile, recipe, records, allergens=(), diet=None, price_ok=None):
     """case: {recipe_id, region, title}; screen: production swap candidates and occurrences (see screen_production_swaps)."""
     title, steps = recipe.get('title') or case['title'], instructions_text(recipe)
@@ -1066,23 +1081,14 @@ def adapt_snapshot(case, screen, snapshot, profile, recipe, records, allergens=(
                       and profile['clean_totals_per_serving'].get(k) is not None) for c in swaps))
     result['baseline_match_pitfalls'] = recipe_pitfalls
     result['candidate_pack'] = candidate_pack(qualifying)
+    result['qualifying'] = qualifying  # every one, for stored_swaps
     if qualifying:
         best = max(qualifying, key=rank)
         pit_positions = {x['position'] for x in recipe_pitfalls}
         used = {p for c in (best['changes'] if best['operation'] == 'COMBINED' else [best])
                 for p in (c['position'] if isinstance(c['position'], list) else [c['position']])}
         assert not used & pit_positions, ('adapted change on a pitfall line', case['recipe_id'], used & pit_positions)
-        keys = ('position', 'operation', 'category', 'source_line', 'matched_label', 'candidate_label', 'candidate_id', 'candidate_dataset',
-                'weight_before_g', 'weight_after_g', 'reduction_fraction', 'reason', 'tip', 'route', 'per_100g', 'cross_database', 'changes_dish_identity')
-        parts = best['changes'] if best['operation'] == 'COMBINED' else [best]
-        result.update(outcome='adapted', adaptation={
-            'changes': [{k: c.get(k) for k in keys if c.get(k) is not None} for c in parts],
-            'tips': list(dict.fromkeys(c['tip'] for c in parts if c.get('tip'))),
-            'before_per_serving': compact(best['before_per_serving']), 'after_per_serving': compact(best['after_per_serving']),
-            'grade_before': best['grade_before'], 'grade_after': best['grade_after'],
-            'score_before': best['score_before'], 'score_after': best['score_after'], 'gates': best['gates'],
-            'calculation': 'production compare_raw_part (same-amount product/part swap)' if best['operation'] in ('REPLACE_PRODUCT_VARIANT', 'REPLACE_INGREDIENT')
-            else 'analysis recalculation from the baseline snapshot (baseline totals, grade and FVL share reproduced exactly first)'},
+        result.update(outcome='adapted', adaptation=adaptation_of(best),
             alternatives=[{k: c.get(k) for k in ('operation', 'category', 'source_line', 'candidate_label', 'weight_after_g', 'grade_after')}
                           | {'meaningful': c['gates']['meaningful_reductions']} for c in sorted(qualifying, key=rank, reverse=True)[1:6]])
     if not qualifying and baseline['grade'][-1] in 'BCDE':

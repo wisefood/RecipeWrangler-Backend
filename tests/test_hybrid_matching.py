@@ -201,3 +201,15 @@ def test_identical_labels_with_conflicting_native_variants_need_review(matcher):
     result = matcher.match(text, [{'key': 'exact', 'label': text,
         'records': [{'catalogue_key': state} for state in ['raw', 'cooked']]}])
     assert result['proposed_candidate_key'] is None
+
+
+@pytest.mark.parametrize('query,candidate,rejected', [
+    ('tomato, boiled', 'tomato, steamed', False),
+    ('tomato, steamed', 'tomato, boiled', False),
+    ('tomato, boiled', 'tomato, fried', True),
+    ('chicken breast, boiled', 'chicken breast, steamed', True),
+    ('eggs, chicken, whole, boiled', 'eggs, chicken, whole, steamed', True),
+])
+def test_boiled_and_steamed_agree_only_for_non_meat_non_egg_foods(matcher, query, candidate, rejected):
+    relation = assess_compatibility(matcher.annotate(query), matcher.annotate(candidate)).relation
+    assert (relation == 'reject') is rejected

@@ -8,9 +8,14 @@ from recipe_wrangler.matching.alternatives import select_first_alternative
 
 from recipe_wrangler.matching.hybrid import assess_compatibility, catalogue_name_match
 from recipe_wrangler.utils.food_identity import compare_identities
-from recipe_wrangler.matching.source_suitability import unsupported_specialist_part, material_scope_conflicts
+from recipe_wrangler.matching.source_suitability import unsupported_specialist_part, material_scope_conflicts, implied_style
 from recipe_wrangler.matching.ingredient_dictionary import normalize_label
 from recipe_wrangler.matching.anatomy import explicit_anatomy
+from recipe_wrangler.matching.stated_label import label_key
+
+
+LABEL_CORRECTABLE = {'identity.distinct_products', 'identity.different_complete_heads',
+                     'identity.unsupported_candidate_scope', 'product.flavours'}
 
 
 class CompatibilityGatedCatalogue:
@@ -38,6 +43,8 @@ class CompatibilityGatedCatalogue:
             self.annotations[text] = self.annotator.annotate(text)
         self.annotations[text] = explicit_anatomy(self.annotations[text])
         return self.annotations[text]
+
+    stated_label = ''
 
     def begin_input(self, name, observed_facts=None):
         if observed_facts is not None and observed_facts.get('input_text') != name:
@@ -108,7 +115,7 @@ class CompatibilityGatedCatalogue:
         # Missing style evidence is not a contradiction; explicit extra style is.
         requested_style = query.get('qualifiers', {}).get('product_style')
         actual_style = annotation.get('qualifiers', {}).get('product_style')
-        if actual_style and actual_style != requested_style:
+        if actual_style and actual_style != requested_style and not implied_style(semantic_name, actual_style):
             rules.append({'rule_id':'identity.unsupported_product_style', 'relation':'reject',
                           'query':requested_style, 'candidate':actual_style})
         if unsupported_specialist_part(semantic_name,label):
@@ -117,6 +124,9 @@ class CompatibilityGatedCatalogue:
         source_check=self.source_policy.check(collection,candidate,query) if self.source_policy else None
         if source_check:
             rules.extend(source_check['blocking_rules'])
+        # A label stated word for word (field order and catalogue notes aside) outweighs an identity-only doubt.
+        if rules and ',' in self.stated_label and label_key(self.stated_label)==label_key(label):
+            rules=[r for r in rules if r['rule_id'] not in LABEL_CORRECTABLE]
         self.audit.append({'input':self.input_name,'collection':collection,'candidate_id':candidate['id'],
             'label':label,'query_identity':query['main_ingredient'],
             'candidate_identity':annotation['main_ingredient'],'blocked':bool(rules),
@@ -148,6 +158,20 @@ class CompatibilityGatedCatalogue:
             self.errors.append({'collection':collection,'query':query,'reason':'gate_failure',
                                 'error_type':type(error).__name__})
             raise
+
+    def unstated_fallback(self, label):
+        """True when a cooked input's own food was vetoed on preparation and the pick states none (baby food, an
+        unrelated subtype): that record is a different food, not a neutral default."""
+        asked = self.semantic_input()['facets']
+        # A brief blanch leaves composition close to the plain food, so the plain record stays usable.
+        if asked['preparation_state'] in (None, 'raw') or asked['processes'] == ['blanched']:
+            return False
+        state_rules = {'property.preparation_state', 'property.processes'}
+        if not any(e['blocked'] and e['candidate_identity'] == e['query_identity']
+                   and state_rules & {r['rule_id'] for r in e['blocking_rules']} for e in self.audit):
+            return False
+        facets = self.annotate(label)['facets']
+        return not (facets['preparation_state'] or facets['processes'])
 
     def by_id(self, collection, identifier):
         candidate = self.catalogue.by_id(collection,identifier)

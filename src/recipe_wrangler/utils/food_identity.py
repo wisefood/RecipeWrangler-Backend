@@ -31,6 +31,8 @@ _SYNONYMS = {
     "yoghurt": "yogurt",
     "wrap": "tortilla",
     "calamari": "squid",
+    "beetroot": "beet",
+    "kiwifruit": "kiwi",
 }
 _IRREGULAR = {
     "chickpeas": "chickpea",

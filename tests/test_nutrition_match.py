@@ -1657,3 +1657,32 @@ def test_english_muffin_is_not_a_cake_muffin():
     assert nm._selected_match_level("english muffins", "english muffins", "Muffins") == "incompatible"
     assert nm._selected_match_level("english muffins", "english muffins", "Muffins, English style, white") == "exact"
     assert nm._selected_match_level("muffins", "muffins", "Muffins") == "exact"
+
+
+class SeedFormTests(unittest.TestCase):
+    def test_seed_wording_that_describes_the_whole_food_is_not_a_seed_product(self):
+        for query, candidate in [
+            ("pomegranates", "Pomegranate w/ seeds"),
+            ("pears", "Whole Shingo pear w/o seed"),
+            ("corn", "Frozen Golden Corn Kernels"),
+        ]:
+            with self.subTest(candidate=candidate):
+                self.assertEqual(nm._form_conflicts(query, query, candidate), set())
+
+    def test_real_seed_products_still_conflict(self):
+        for query, candidate in [
+            ("pumpkin", "Pumpkin and squash, seed, dried"),
+            ("bread", "Bread with seeds"),
+            ("sunflower", "Sunflower seed kernels"),
+        ]:
+            with self.subTest(candidate=candidate):
+                self.assertIn("seed", nm._form_conflicts(query, query, candidate))
+
+
+class BoiledSteamedTests(unittest.TestCase):
+    def test_boiled_and_steamed_agree_for_plant_foods_only(self):
+        self.assertTrue(nm._cooking_method_matches("green beans boiled", "Steamed Green beans"))
+        self.assertTrue(nm._cooking_method_matches("steamed carrots", "Carrots, boiled, drained"))
+        self.assertFalse(nm._cooking_method_matches("chicken breast boiled", "Chicken breast, steamed"))
+        self.assertFalse(nm._cooking_method_matches("egg boiled", "Egg, steamed"))
+        self.assertFalse(nm._cooking_method_matches("green beans fried", "Steamed Green beans"))

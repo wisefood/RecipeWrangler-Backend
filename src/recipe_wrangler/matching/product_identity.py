@@ -10,6 +10,42 @@ VERSION = 'product_refinements_v1_development'
 WORDS = re.compile(r'[^\W_]+(?:[-\'][^\W_]+)*', re.UNICODE)
 FLAVOUR = re.compile(r'\bflavou?r(?:ed|ing)?\b', re.I)
 
+_CATALOGUE_PRODUCT_HEADS = (
+    (re.compile(r'^\s*(root beer)(?=\s*(?:[,;]|$))', re.I), 'generic'),
+    (re.compile(r'^\s*(?:cereals? ready[- ]to[- ]eat,\s*)?(?:general mills[,]?\s+)?(corn chex)(?=\s*(?:[,;]|$))', re.I), 'cereal'),
+)
+
+CARBONATED_BEVERAGE_PREFIX = re.compile(
+    r'^\s*(?:carbonated\s+beverages?|beverages?,\s*carbonated)\s*,\s*', re.I,
+)
+
+NAMED_SWEETENER = re.compile(r'\s*(?:acesulfame(?: potassium|[- ]k)?|aspartame|saccharin|sucralose)(?=\s*(?:[,;]|$))', re.I)
+
+FLAVOURED_BEVERAGE = re.compile(
+    r'\bflavou?r(?:ed)?\s+(?P<head>beverage|drink)(?:\s+mix)?\b'
+    r'|\b(?P<post_head>beverage|drink)(?:\s+mix)?\s+flavou?red\s+with\b',
+    re.I,
+)
+
+
+def flavoured_beverage_name(facts: dict) -> str | None:
+    """Retrieve a stated flavour even if the ingredient parser kept only the category."""
+    flavours = facts.get('qualifiers', {}).get('flavours', [])
+    if facts.get('main_ingredient') != 'beverage' or len(flavours) != 1:
+        return None
+    recovery = facts.get('occurrence_recovery', {})
+    if recovery.get('conflicts') or not any(claim['field'] == 'flavours' for claim in recovery.get('recovered', [])):
+        return None
+    form = facts['facets'].get('physical_form')
+    return ' '.join(filter(None, (flavours[0], 'flavor drink', form)))
+
+
+def catalogue_product_head(text: str) -> tuple[re.Match[str], str] | None:
+    for pattern, family in _CATALOGUE_PRODUCT_HEADS:
+        if match := pattern.match(text):
+            return match, family
+    return None
+
 
 def flavour_prefix_spans(text: str, parser) -> list[tuple[int, int]]:
     """Exclude a named leading flavour from food-head selection, not the product."""
@@ -112,6 +148,9 @@ def attach_product_identity(annotation: dict, parser) -> None:
             annotation['qualifiers']['flavour_status'] = ['flavoured']
     for match in re.finditer(r'\bunflavou?red\b', text, re.I):
         add('flavour_status', 'unflavoured', match.start(), match.end())
+    for marker in re.finditer(r'\bwith\b', text, re.I):
+        if sweetener := NAMED_SWEETENER.match(text, marker.end()):
+            add('added_ingredients', normalize_label(sweetener.group()), marker.start(), sweetener.end())
     for marker in re.finditer(r'\b(?:contains?|containing|with added)\s+', text, re.I):
         start = marker.end()
         end = min([p for p in [text.find(',', start), text.find(';', start)] if p >= 0] or [len(text)])

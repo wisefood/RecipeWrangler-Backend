@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import re
 from functools import lru_cache
+from pathlib import Path
 from typing import Any
 
 from recipe_wrangler.utils.consumer_suitability import (
@@ -34,6 +35,7 @@ from recipe_wrangler.utils.diet_tags import DIET_TAG_NAMES, compute_diet_tags
 from recipe_wrangler.utils.es_recipe_evidence import allergen_filter_values, diet_gating_allergens, recipe_allergen_fields
 from recipe_wrangler.utils.foodon_matching import (
     fetch_label_index,
+    keep_food_groups,
     ingredient_link_batches,
     match_ingredient_to_foodon,
     write_link as write_foodon_link,
@@ -41,6 +43,7 @@ from recipe_wrangler.utils.foodon_matching import (
 from recipe_wrangler.utils.ingredient_context import contextual_hits, mask_food_lookalikes
 from recipe_wrangler.utils.non_food_ingredients import is_unambiguous_non_food_ingredient
 from recipe_wrangler.utils.neo4j_utils import driver, run_query
+from recipe_wrangler.utils.pipeline_data_pg import load_pipeline_data_or_file
 from recipe_wrangler.utils.nutrition_claims import NUTRITION_CLAIM_TAG_NAMES
 from recipe_wrangler.utils.recipe_status import NEO4J_NOT_DISABLED, STATUS_DISABLED
 
@@ -122,7 +125,11 @@ def replace_recipe_diet_tags(recipe_id: str, diet_tags: list[str]) -> None:
 def _get_foodon_label_index(session) -> dict[str, str]:
     global _foodon_label_index_cache
     if _foodon_label_index_cache is None:
-        _foodon_label_index_cache = fetch_label_index(session)
+        synonyms = load_pipeline_data_or_file(
+            "foodon_synonyms",
+            Path(__file__).resolve().parents[3] / "data/nutrition/matching/vocabularies/foodon_synonyms.json",
+        )
+        _foodon_label_index_cache = fetch_label_index(session, synonyms)
     return _foodon_label_index_cache
 
 _STATUS_BATCH_SIZE = 5000
@@ -578,7 +585,7 @@ def upsert_recipe_to_neo4j(
                 hit = match_ingredient_to_foodon(ing["name"], label_index)
                 if not hit:
                     continue
-                foodon_id, method, confidence, approximate = hit
+                foodon_id, method, confidence, approximate = keep_food_groups(session, ing["name"], hit)
                 write_foodon_link(
                     session, ing["ingredient_id"], foodon_id,
                     method=method, confidence=confidence, approximate=approximate,

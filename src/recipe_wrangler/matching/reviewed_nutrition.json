@@ -12527,10 +12527,23 @@
    "note": "reviewed 2026-11-06"
   },
   {
+   "alias": "low salt stock cube",
+   "approximate": "No table has a low salt cube; the low sodium stock powder is used gram for gram.",
+   "eu_food_id": "nevo:1883",
+   "food_name": "Stock powder low sodium",
+   "note": "reviewed 2026-12-08: low salt is not reduced salt"
+  },
+  {
    "alias": "low salt stock powder",
    "eu_food_id": "nevo:1883",
    "food_name": "Stock powder low sodium",
    "note": "reviewed 2026-11-06"
+  },
+  {
+   "alias": "cooked chicken breast",
+   "eu_food_id": "cofid:18-323",
+   "food_name": "Chicken, breast, grilled without skin, meat only",
+   "note": "reviewed 2026-12-08: plain cooked breast; the open matches were a salted or a coated product"
   },
   {
    "alias": "cooked brown rice",

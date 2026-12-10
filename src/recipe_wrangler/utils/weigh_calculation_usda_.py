@@ -191,7 +191,13 @@ def find_weight_match_by_name(
         elif (_token_set(key) - {"fresh", "raw"}) and (_token_set(key) - {"fresh", "raw"}) <= _token_set(food_key):
             token_matches.append(row)
 
-    for candidates in (exact, sorted(prefix, key=lambda r: len(str(r.get("food_name", "")))), sorted(token_matches, key=lambda r: len(str(r.get("food_name", ""))))):
+    def plainest(row):  # a vegetable is not assumed cooked, then the shortest label
+        label = str(row.get("food_name", ""))
+        cooked = {"cooked", "boiled", "fried", "roasted", "baked"}
+        words = _token_set(key)
+        return bool(words & _PRODUCE and not words & cooked and _token_set(label) & cooked), len(label)
+
+    for candidates in (exact, sorted(prefix, key=plainest), sorted(token_matches, key=plainest)):
         for row in candidates:
             food_name = str(row.get("food_name", "")).strip()
             unit_matches = [
@@ -280,17 +286,19 @@ def _token_set(text: Optional[str]) -> set[str]:
     return {_normalize_token(t) for t in tokens if t}
 
 
+_PRODUCE = {'carrot', 'zucchini', 'courgette', 'squash', 'cucumber', 'spinach',
+            'lettuce', 'beetroot', 'potato', 'aubergine', 'eggplant', 'corn'}
+
+
 def portion_food_form_compatible(source: str, candidate: str) -> bool:
     """Do not widen a food name into a different preparation or derivative."""
     source_tokens = _token_set(source)
     candidate_tokens = _token_set(candidate)
-    produce = {'carrot', 'zucchini', 'courgette', 'squash', 'cucumber', 'spinach',
-               'lettuce', 'beetroot', 'potato', 'aubergine', 'eggplant', 'corn'}
-    if source_tokens & produce and (('baby' in source_tokens) != ('baby' in candidate_tokens)):
+    if source_tokens & _PRODUCE and (('baby' in source_tokens) != ('baby' in candidate_tokens)):
         return False
     if 'celeriac' in source_tokens and not ('celeriac' in candidate_tokens or {'celery', 'root'} <= candidate_tokens):
         return False
-    if source_tokens & {'turnip', 'beet', 'beetroot', 'radish', 'mustard'}:
+    if source_tokens & {'turnip', 'beet', 'beetroot', 'radish', 'mustard', 'potato'}:
         leaf_words = r'\b(?:greens|leaf|leaves)\b'
         if bool(re.search(leaf_words, source.lower())) != bool(re.search(leaf_words, candidate.lower())):
             return False
@@ -311,7 +319,7 @@ def portion_food_form_compatible(source: str, candidate: str) -> bool:
         return False
     # Words that name a different food or variety must be written by the user.
     for token in ('wild', 'squash', 'babyfood', 'sheep', 'goat', 'buffalo', 'human',
-                  'chocolate', 'buttermilk', 'evaporated', 'condensed', 'glutinous'):
+                  'chocolate', 'buttermilk', 'evaporated', 'condensed', 'glutinous', 'bran'):
         token = _normalize_token(token)
         if token in candidate_tokens and token not in source_tokens:
             if token == 'squash' and source_tokens & {'zucchini', 'courgette', 'pumpkin', 'butternut'}:

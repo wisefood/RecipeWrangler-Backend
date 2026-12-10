@@ -387,7 +387,7 @@ _WHEAT_PRODUCT_KEYWORDS: tuple[str, ...] = (
     "lasagne", "lasagna", "linguine", "fettuccine", "tagliatelle", "rigatoni",
     "farfalle", "orzo", "ravioli", "tortellini", "cannelloni", "pancake mix",
     "waffle mix", "sponge cake", "biscuit", "pastry", "filo", "phyllo",
-    "sourdough", "toast", "bagel", "pitta", "pita", "crispbread", "cracker",
+    "sourdough", "crispy onions", "ciabatta", "flatbread", "naan", "brioche", "seeded roll", "gyoza", "pappardelle", "pancakes", "spring roll", "sausage", "toast", "bagel", "pitta", "pita", "crispbread", "cracker",
     "bun", "buns", "dough", "pretzel", "croissant", "crouton", "panko",
     "english muffin", "cake mix", "brownie mix", "muffin mix", "biscuit mix",
     "stuffing mix", "wonton wrapper", "egg roll wrapper",
@@ -406,7 +406,7 @@ ALLERGEN_DETECTION_RULES: dict[str, dict[str, list[str]]] = {
         "keywords": [
             "milk", "cheese", "butter", "cream", "yogurt", "yoghurt", "whey",
             "casein", "lactose", "ghee", "curd", "kefir", "pesto", "white chocolate",
-            *DAIRY_PRODUCT_KEYWORDS, "stock", "broth",
+            *DAIRY_PRODUCT_KEYWORDS, "stock", "broth", "naan", "brioche", "pancakes", "panna cotta", "ranch dressing",
         ],
     },
     "egg": {
@@ -418,6 +418,7 @@ ALLERGEN_DETECTION_RULES: dict[str, dict[str, list[str]]] = {
         "keywords": [
             "egg", "egg white", "egg yolk", "omelet", "mayonnaise", "mayo", "aioli",
             "meringue", "albumen", "sponge cake", "stock", "broth",
+            "grana padano", "hard italian", "burger sauce", "brioche", "pancakes", "ranch dressing",
         ],
     },
     "peanut": {
@@ -447,7 +448,7 @@ ALLERGEN_DETECTION_RULES: dict[str, dict[str, list[str]]] = {
         "keywords": [
             "almond", "walnut", "pecan", "cashew", "pistachio", "hazelnut",
             "macadamia", "brazil nut", "romesco", "praline", "marzipan",
-            "nut", "mixed nuts", "pesto",
+            "nut", "mixed nuts", "pesto", "dukkah",
         ],
     },
     "wheat": {
@@ -480,7 +481,7 @@ ALLERGEN_DETECTION_RULES: dict[str, dict[str, list[str]]] = {
             "FOODON_03310002",  # soybean paste
         ],
         "keywords": [
-            "soy", "soya", "soybean", "edamame", "tofu", "tempeh", "miso",
+            "soy", "soya", "soybean", "edamame", "tofu", "tempeh", "miso", "teriyaki", "ketjap manis", "hoisin", "gochujang", "bulgogi", "chocolate chips",
             "soy sauce", "tamari", "shoyu", "soy lecithin", "lecithin (soy)",
             "textured vegetable protein", "tvp", "soy protein", "soy isolate",
             "soy flour", "soy oil", "soy milk", "soymilk", "soy yogurt", "natto",
@@ -501,7 +502,7 @@ ALLERGEN_DETECTION_RULES: dict[str, dict[str, list[str]]] = {
         ],
         "keywords": [
             "fish", "cod", "bass", "flounder", "salmon", "tuna", "haddock",
-            "tilapia", "anchovy", "sardine", "trout", "mackerel", "halibut",
+            "basa", "pangasius", "tilapia", "anchovy", "sardine", "trout", "mackerel", "halibut",
             "pollock", "catfish", "swordfish", "hoki", "hake", "gurnard",
             "tarakihi", "snapper", "whiting", "plaice", "monkfish", "bream",
             "herring", "kipper", "pilchard", "sprat", "mullet", "john dory",
@@ -532,7 +533,7 @@ ALLERGEN_DETECTION_RULES: dict[str, dict[str, list[str]]] = {
         ],
         "keywords": [
             "sesame", "tahini", "sesame oil", "sesame seed", "sesame paste",
-            "hummus", "houmous", "halva", "seeds",
+            "hummus", "houmous", "halva", "seeds", "dukkah",
         ],
     },
     "gluten": {
@@ -553,7 +554,7 @@ ALLERGEN_DETECTION_RULES: dict[str, dict[str, list[str]]] = {
             "gluten", "wheat", "barley", "rye", "spelt", "kamut", "farro",
             "durum", "bulgur", "malt", "soy sauce", "seitan",
             "brewer's yeast", "modified food starch", "roux", "gravy",
-            "oats", *_WHEAT_PRODUCT_KEYWORDS, "cereal", "stock", "broth", "tortilla",
+            "oats", "granola", *_WHEAT_PRODUCT_KEYWORDS, "cereal", "stock", "broth", "tortilla", "worcester sauce", "worcestershire sauce",
         ],
     },
     "celery": {
@@ -561,13 +562,14 @@ ALLERGEN_DETECTION_RULES: dict[str, dict[str, list[str]]] = {
             "FOODON_00001704",  # celery food product
             "FOODON_00001705",  # leaf celery food product
         ],
-        "keywords": ["celery", "celeriac", "celery seed", "celery salt", "stock", "broth",
+        "keywords": ["celery", "celeriac", "celery seed", "celery salt", "stock", "broth", "jus paste",
         ],
     },
     "mustard": {
         "roots": ["FOODON_00002053"],  # mustard food product
         "keywords": [
-            "mustard", "mustard seed", "mustard powder", "mustard flour",
+            "mustard", "mustard seed", "mustard powder", "mustard flour", "burger sauce",
+            "mayonnaise", "mayo",
         ],
     },
     "sulphites": {
@@ -579,7 +581,7 @@ ALLERGEN_DETECTION_RULES: dict[str, dict[str, list[str]]] = {
             "metabisulfite", "bisulphite", "bisulfite", "sodium sulphite",
             "sodium sulfite", "potassium sulphite", "potassium sulfite",
             "e220", "e221", "e222", "e223", "e224", "e225", "e226", "e227",
-            "e228", "wine", "champagne", "vermouth", "mirin", "sherry", "cider", "wine vinegar", "raisins", "raisin", "sultanas", "sultana", "dried apricot", "dried cranberries", "dried fruit", "dried prunes", "dried apple",
+            "e228", "balsamic", "sausage", "wine", "champagne", "vermouth", "mirin", "sherry", "cider", "wine vinegar", "raisins", "raisin", "sultanas", "sultana", "dried apricot", "dried cranberries", "dried fruit", "dried prunes", "dried apple",
         ],
     },
     "lupin": {
@@ -611,6 +613,7 @@ ALLERGEN_DETECTION_RULES: dict[str, dict[str, list[str]]] = {
 # Named grape wine has a separate default.
 ALLERGEN_POSSIBLE_KEYWORDS: dict[str, list[str]] = {
     "milk": ["dark chocolate", "spread"],
+    "peanut": ["dukkah"],
 }
 
 # Reviewed 2026-11-28: the umbrella words promoted to contains above are excluded by
@@ -619,16 +622,17 @@ ALLERGEN_POSSIBLE_KEYWORDS: dict[str, list[str]] = {
 # map as non-gating. (seafood/shellfish are NOT here: they are real animal products
 # and do gate vegan/vegetarian.)
 UMBRELLA_NON_GATING_KEYWORDS: dict[str, frozenset[str]] = {
-    "milk": frozenset({"stock", "broth", "pesto"}),
-    "egg": frozenset({"stock", "broth", "aioli"}),
-    "wheat": frozenset({"stock", "broth", "tortilla", "soy sauce"}),
-    "gluten": frozenset({"cereal", "stock", "broth", "tortilla", "soy sauce", "modified food starch"}),
-    "celery": frozenset({"stock", "broth"}),
-    "tree_nut": frozenset({"pesto", "romesco", "praline"}),
+    "milk": frozenset({"stock", "broth", "pesto", "naan", "brioche", "pancakes", "panna cotta", "ranch dressing"}),
+    "mustard": frozenset({"mayonnaise", "mayo", "burger sauce"}),
+    "egg": frozenset({"stock", "broth", "aioli", "grana padano", "hard italian", "burger sauce", "brioche", "pancakes", "ranch dressing"}),
+    "wheat": frozenset({"stock", "broth", "tortilla", "soy sauce", "sausage"}),
+    "gluten": frozenset({"sausage", "worcester sauce", "worcestershire sauce", "cereal", "stock", "broth", "tortilla", "soy sauce", "modified food starch"}),
+    "celery": frozenset({"stock", "broth", "jus paste"}),
+    "tree_nut": frozenset({"pesto", "romesco", "praline", "dukkah"}),
     "peanut": frozenset({"mole sauce", "mole paste"}),
     "fish": frozenset({"caesar dressing", "worcestershire"}),
-    "sesame": frozenset({"seeds", "hummus", "houmous"}),
-    "sulphites": frozenset({"mirin", "sherry", "cider", "wine vinegar", "raisins", "raisin",
+    "sesame": frozenset({"seeds", "hummus", "houmous", "dukkah"}),
+    "sulphites": frozenset({"balsamic", "sausage", "mirin", "sherry", "cider", "wine vinegar", "raisins", "raisin",
                            "sultanas", "sultana", "dried apricot", "dried cranberries",
                            "dried fruit", "dried prunes", "dried apple"}),
 }

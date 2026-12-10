@@ -17,7 +17,10 @@ _COOKING = {**_COOKING, 'simmered': r'\bsimmer(?:ed|ing)?\b',
 _PROCESSES = {**_PROCESSES, **_COOKING}
 from recipe_wrangler.matching.ingredient_dictionary import IngredientDictionary, normalize_label
 from recipe_wrangler.matching.models import FoodFacets, RecipeContext
-from recipe_wrangler.matching.product_identity import flavour_prefix_spans
+from recipe_wrangler.matching.product_identity import (
+    CARBONATED_BEVERAGE_PREFIX, FLAVOURED_BEVERAGE, NAMED_SWEETENER,
+    catalogue_product_head, flavour_prefix_spans,
+)
 from recipe_wrangler.matching.anatomy import explicit_anatomy, animal_head_source
 from recipe_wrangler.utils.food_identity import _SYNONYMS
 
@@ -35,6 +38,13 @@ FAMILY_ROOTS = {
 }
 WORDS = re.compile(r'[^\W_]+(?:[-’\'][^\W_]+)*', re.UNICODE)
 LEADING_MODIFIERS = re.compile(r'^(?:raw|cooked|boiled|fried|scrambled|hard-boiled|soft-boiled|canned|tinned|frozen|dried|leftover|large|small|medium|ripe|smooth|sweet|ground|chopped|skinless|boneless|low|reduced|wholegrain)\b', re.I)
+
+_MICRONUTRIENT = r'(?:vitamin\s+(?:[acdek]|b(?:12|[1235679])?)|calcium|iron|folic acid|iodine|zinc)'
+FORTIFICATION_CLAUSE = re.compile(
+    rf'(?<![\w-])(?:fortified with|with added)\s+{_MICRONUTRIENT}'
+    rf'(?:(?:\s*,\s*(?:and\s+)?|\s+and\s+){_MICRONUTRIENT})*(?=\s*(?:[,;]|$))',
+    re.I,
+)
 
 
 class ContextualParser:
@@ -109,6 +119,33 @@ class ContextualParser:
                 'head_method': 'explicit_stock_product_grammar'}
 
     def _head(self, text, offset=0):
+        if prefix := CARBONATED_BEVERAGE_PREFIX.match(text):
+            product_field = text[prefix.end():].split(',', 1)[0].strip()
+            if product_field:
+                head = self._head(product_field, offset + prefix.end())
+                if (head and normalize_label(head['text']) == normalize_label(product_field)
+                        and head['identity'] not in {'beverage', 'drink', 'water', 'soda'}):
+                    return head
+        beverage = FLAVOURED_BEVERAGE.search(text)
+        if beverage:
+            group = 'head' if beverage['head'] else 'post_head'
+            prefix = text[:beverage.start()]
+            if (re.fullmatch(r'\s*(?:beverages?,\s*)?[^,;]*', prefix, re.I)
+                    and not re.search(r'\b(?:with|and|or|without|no|not|for)\b', prefix, re.I)):
+                return {'food_id': 'food:0', 'text': beverage[group],
+                        'start': offset + beverage.start(group), 'end': offset + beverage.end(group),
+                        'identity': 'beverage', 'family': 'generic', 'concept_candidates': [],
+                        'family_ambiguous': False, 'polarity': 'asserted', 'lexicalized_name': False}
+        product = catalogue_product_head(text)
+        if product:
+            match, family = product
+            phrase = match[1]
+            return {'food_id': 'food:0', 'text': phrase, 'start': offset + match.start(1),
+                    'end': offset + match.end(1), 'identity': normalize_label(phrase),
+                    'family': family, 'concept_candidates': [
+                        {'term_id': hit.term_id, 'label': hit.preferred_label} for hit in self._lookup(phrase)
+                    ], 'family_ambiguous': False, 'polarity': 'asserted', 'lexicalized_name': True,
+                    'head_method': 'explicit_catalogue_product_name'}
         stock = self._stock_head(text, offset)
         if stock:
             return stock
@@ -228,13 +265,20 @@ class ContextualParser:
                 reasons.append('ambiguous_food_family')
             if len(head['concept_candidates']) > 1:
                 reasons.append('ambiguous_ontology_candidates')
+            fortification = [match for match in FORTIFICATION_CLAUSE.finditer(text)
+                             if match.start() >= head['end']]
+            for match in fortification:
+                add('fortification', 'fortified', match, rule='explicit_micronutrient_fortification')
             # Find actual additional food heads, excluding property conjunctions.
             for connector in re.finditer(r'\b(?:with|and)\b', text, re.I):
                 if re.search(r'\bflavou?red\s*$', text[:connector.start()], re.I):
                     continue
-                if connector.start() < head['end']:
+                if connector.start() < head['end'] or any(
+                        match.start() <= connector.start() < match.end() for match in fortification):
                     continue
                 tail = text[connector.end():]
+                if connector.group().casefold() == 'with' and NAMED_SWEETENER.match(tail):
+                    continue
                 if ((head['family'] == 'meat' or animal_head_source(head) is not None)
                         and re.search(r'\blean\s*$', text[:connector.start()], re.I)
                         and re.match(r'\s*fat\b', tail, re.I)):
@@ -313,8 +357,9 @@ class ContextualParser:
             for value, pattern in _PRESERVATION.items():
                 for match in re.finditer(pattern, text, re.I):
                     add('preservation_methods', value, match)
-            for match in re.finditer(r'\b(?:raw|uncooked|cooked)\b', text, re.I):
-                add('preparation_state', 'raw' if match.group().casefold() != 'cooked' else 'cooked', match)
+            for match in re.finditer(r'\b(?:raw|uncooked|cooked|barbecued|rotisserie'
+                                     r'(?!(?:\s+chicken)?\s+(?:seasoning|seasoned|spice|sauce|rub|marinade|flavou?r)))\b', text, re.I):
+                add('preparation_state', 'raw' if match.group().casefold() in {'raw', 'uncooked'} else 'cooked', match)
             if family == 'meat' or animal_head_source(head) is not None:
                 for match in re.finditer(r'\b(?:extra[- ]lean|lean and fat|lean)\b', text, re.I):
                     add('meat_fat_description', match.group().casefold(), match)

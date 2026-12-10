@@ -28,6 +28,7 @@ def matching_backend(catalogue, aliases):
     finally:
         _BACKEND.reset(token)
 
+from recipe_wrangler.matching.product_identity import CARBONATED_BEVERAGE_PREFIX, catalogue_product_head
 from recipe_wrangler.repositories.vector_matchers import (  # noqa: E402
     get_nutrition_candidate_by_source_id,
     query_eu_nutrition_candidates,
@@ -83,6 +84,12 @@ _WHOLE_WHEAT_RE = re.compile(r"\bwhole\s+wheat\b", re.IGNORECASE)
 # compatibility gate and every identity check see the catalogue word, not only retrieval.
 _SAME_FOOD_NAMES = [(re.compile(pattern, re.IGNORECASE), replacement) for pattern, replacement in [
     (r"\bwhole\s+wheat\b", "wholemeal"),
+    (r"\bgranulated\s+(?:white\s+)?sugar\b", "sugar"),
+    (r"\bsemi[- ]sweet\b", "semisweet"),
+    (r"\bnon[- ]fat\b", "nonfat"),
+    # Chips and morsels are a shape of chocolate; anchored so "chocolate chip cookies" is untouched.
+    (r"^(?:real\s+|mini\s+)?(dark|milk|white)\s+chocolate\s+(?:baking\s+)?(?:chips|morsels)$", r"\1 chocolate"),
+    (r"\bred\s+or\s+cayenne\s+pepper\b", "cayenne pepper"),  # one spice with two names
     (r"\blettice\b", "lettuce"),
     (r"\bparmesan\s+shavings?\b", "parmesan"),
     (r"\bchick\s*peas?(?:\s+garbanzos?)+\b|\bgarbanzo\s+beans?\b", "chickpeas"),
@@ -538,7 +545,9 @@ _CLASS_RES = [(c, re.compile(p, re.IGNORECASE)) for c, p in _CLASS_PATTERNS]
 
 
 def food_class(name: str) -> str:
-    n = str(name or "").lower()
+    n = CARBONATED_BEVERAGE_PREFIX.sub("", str(name or "").lower())
+    if product := catalogue_product_head(n):
+        return "grain_cereal" if product[1] == "cereal" else "other"
     # Some class patterns only list the singular form (e.g. "apple", not
     # "apples") -- found via the 2026-09-16 curation pass: "baking apples"
     # and "baking potatoes" fell through to "other" and then matched "Baking
@@ -1197,6 +1206,7 @@ _IDENTITY_QUALIFIERS = {
     },
     "berry": {"goji"},
     "corn": {"baby"},
+    "chocolate": {"white"},  # no cocoa solids: a different food, never assumed
     "lime": {"kaffir", "makrut"},
     "zest": {"lemon", "lime", "orange"},
     "seasoning": {"cajun", "italian", "mexican", "moroccan", "tuscan"},
@@ -1406,6 +1416,13 @@ def _compound_identities_match(identity_name: str, candidate_name: str) -> bool:
     )
 
 
+_LABEL_SPELLINGS = [(re.compile(pattern), words) for pattern, words in (
+    (r"\bcorn(?:starch|flour)\b", " corn starch"),
+    (r"\bwhole[\s-]+wheat\b", " wholemeal"),
+    (r"\bkiwifruits?\b", " kiwi fruit"),
+)]
+
+
 def _identity_match_level(identity_name: str, candidate_name: str) -> str:
     """Return exact, safe_parent, or incompatible for food identity."""
     query_groups = _identity_token_groups(identity_name)
@@ -1414,6 +1431,10 @@ def _identity_match_level(identity_name: str, candidate_name: str) -> str:
     candidate_identity = _ascii_fold(candidate_name).casefold()
     candidate_identity = re.sub(r"\bre[- ]fried\b", "refried", candidate_identity)
     candidate_identity = re.sub(r"\bchick\s+peas?\b", "chickpea", candidate_identity)
+    # The ingredient is reworded before matching; add the same words to a table that spells them differently.
+    for pattern, words in _LABEL_SPELLINGS:
+        if pattern.search(candidate_identity):
+            candidate_identity += words
     candidate_tokens = {
         _singular(token)
         for token in _TOKEN_RE.findall(candidate_identity)
@@ -1617,6 +1638,7 @@ def _sodium_qualifiers_match(query_name: str, candidate_name: str) -> bool:
 
 
 def _forms(value: str) -> set[str]:
+    value = CARBONATED_BEVERAGE_PREFIX.sub("", value)
     words = set(_TOKEN_RE.findall(_ascii_fold(value).casefold()))
     # "whole wheat" / "whole-wheat" (two tokens) is the wholegrain form, like "wholewheat".
     if re.search(r"\bwhole[\s-]+wheat\b", value, re.I):
@@ -1626,11 +1648,18 @@ def _forms(value: str) -> set[str]:
         for form, variants in _FORM_WORDS.items()
         if words & variants
     }
+    if (product := catalogue_product_head(value)) and product[1] == "generic":
+        forms.add("drink")
     # "without skin" and "skinless" describe the absence of skin; treating
     # them as a requested skin product inverted the meaning of the candidate.
     if re.search(r"\b(?:without|wo)\s+skin\b|\bskinless\b", value, re.I):
         forms.discard("skin")
     if re.search(r"\b(?:without|wo)\s+seeds?\b|\bseedless\b", value, re.I):
+        forms.discard("seed")
+    # "pomegranate w/ seeds" describes the whole fruit, and corn kernels are the vegetable itself.
+    if re.search(r"\bw/o?\s+seeds?\b|\bwith\s+seeds?\b", value, re.I) and food_class(value) == "fruit":
+        forms.discard("seed")
+    if words & {"kernel", "kernels"} and words & {"corn", "sweetcorn"}:
         forms.discard("seed")
     if re.search(r"\bcream[- ]style\b", value, re.I):
         forms.add("creamed")
@@ -1676,6 +1705,12 @@ def _cooking_method_matches(query_name: str, candidate_name: str) -> bool:
         method for method, words in _COOKING_METHODS.items()
         if candidate_words & words
     }
+    if {"boiled", "steamed"} & requested and not {"animal_protein", "egg", "dairy"} & {
+        food_class(query_name), food_class(candidate_name),
+    }:
+        # Owner decision 1 Dec 2026: boiling and steaming leave plant-food composition equivalent.
+        requested = {"boiled" if method == "steamed" else method for method in requested}
+        candidate_methods = {"boiled" if method == "steamed" else method for method in candidate_methods}
     return not requested or bool(requested & candidate_methods)
 
 
@@ -1735,6 +1770,10 @@ def _form_conflicts(
     # spells out an inherent form omitted by recipes.
     if "seed" in unexpected and identity_words & {"anise", "cumin", "caraway"}:
         unexpected.discard("seed")
+    # On tree nuts "dried" is the ordinary kernel (coconut and chestnut are not).
+    if ("dried" in unexpected and identity_words & {"nut", "nuts"}
+            and not identity_words & {"coconut", "chestnut", "chestnuts"}):
+        unexpected.discard("dried")
     if "dried" in unexpected and "chia" in identity_words:
         unexpected.discard("dried")
     if "dried" in unexpected and "goji" in identity_words:
@@ -1780,6 +1819,22 @@ def _form_conflicts(
     if "powder" in missing and identity_words & {"cumin", "caraway"}:
         missing.discard("powder")
     return unexpected | missing
+
+
+_DIET_VARIANT_RE = re.compile(
+    r"\b(?:light(?!\s+meat)|lite|reduced|low[- ]?(?:fat|calorie|sodium)|fat[- ]free|non[- ]?fat|imitation|children'?s)\b", re.IGNORECASE)
+_ASKS_FOR_VARIANT_RE = re.compile(rf"{_DIET_VARIANT_RE.pattern}|%|\b(?:skim(?:med)?|lean|diet)\b", re.IGNORECASE)
+
+
+# A meat substitute, or the peel or leaves of a food, is a different thing from the food named alone.
+_SUBSTITUTE_RE = re.compile(r"\b(?:meatless|meat[- ]free|vegetarian|vegan)\b", re.IGNORECASE)
+_OUTER_PART_RE = re.compile(r"(?<!without )\b(?:peel|leaves)\b", re.IGNORECASE)
+_ASKS_FOR_PART_RE = re.compile(r"\b(?:peel|zest|rind|leaf|leaves)\b", re.IGNORECASE)
+
+
+def _unasked_variant(query_name: str, candidate_name: str) -> bool:
+    return any(found.search(candidate_name) and not asked.search(query_name) for found, asked in (
+        (_DIET_VARIANT_RE, _ASKS_FOR_VARIANT_RE), (_SUBSTITUTE_RE, _SUBSTITUTE_RE), (_OUTER_PART_RE, _ASKS_FOR_PART_RE)))
 
 
 def _selected_match_level(
@@ -2435,7 +2490,8 @@ def best_nutrition_match(
 
     ranked = sorted(
         ((*_base_score(c, cn, ct, bms), c, cn) for c, cn, ct, bms in zip(cands, names, corpus, bm)),
-        key=lambda t: -t[0],
+        # Order only: a variant that is the sole record keeps its score and confidence.
+        key=lambda t: -(t[0] - (0.15 if _unasked_variant(str(name or ""), t[-1]) else 0.0)),
     )
     # A candidate preserving the requested form always beats a generic-parent
     # fallback, even when the fallback's embedding score is slightly higher.

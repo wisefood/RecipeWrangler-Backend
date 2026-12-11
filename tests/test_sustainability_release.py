@@ -126,7 +126,7 @@ def test_dessert_apricot_and_sauce_matches(name, key):
     assert map_name(name)[0] == key
 
 
-@pytest.mark.parametrize("name", ["paprika sauce", "vegetarian minced bolognese", "vegan mince"])
+@pytest.mark.parametrize("name", ["paprika sauce", "vegetarian minced bolognese"])
 def test_spice_sauce_and_vegetarian_names_get_no_wrong_factor(name):
     from recipe_wrangler.tools.sustainability_factors import factor_for
     assert factor_for(name)[0] is None

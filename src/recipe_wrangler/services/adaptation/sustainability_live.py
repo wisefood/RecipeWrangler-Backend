@@ -58,7 +58,7 @@ def factor_route(name, weight_g, region='eu', label='', candidate_id=''):
         key = 'sweet pepper green yellow or red raw' if weight_g > 10 else 'black pepper powder'
         return FM._REFS[key], 'agribalyse', 'pepper_weight_rule', key
     code = ciqual_code(candidate_id)
-    if code and code in _codes():
+    if code and code in _codes() and not FM.animal_clash(name, _codes()[code][1]):
         cf, rec = _codes()[code]
         return cf, 'agribalyse', 'ciqual_code_join', rec
     if COMPOSITE.search(name) or COMPOSITE.search(label):
@@ -68,7 +68,7 @@ def factor_route(name, weight_g, region='eu', label='', candidate_id=''):
     for route, text in order:  # a bare word ('cheese') defers to the matcher's more specific record ('Cheese, cottage')
         if text:
             key = FM.map_name(text)[0]
-            if key in FM._REFS:
+            if key in FM._REFS and not FM.animal_clash(name, key):  # the matched label may say 'butter' for 'vegan butter'
                 return FM._REFS[key], 'agribalyse', route, key
     cf = FM.concito_factor(name, region)
     if cf is not None:

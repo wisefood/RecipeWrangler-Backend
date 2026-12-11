@@ -156,7 +156,33 @@ RULES.sort(key=_priority)  # stable: the original order is kept inside each clas
 COMPILED = [(re.compile(r'(?<![a-z])(?:' + rx + r')(?:e?s|ies)?(?![a-z])'), key, note) for rx, key, note in RULES]
 
 
+MEAT_FREE = re.compile(r'vegetarian|vegan|meat[- ]?free|meatless|plant[- ]based')
+VEGAN = re.compile(r'vegan|plant[- ]based|dairy[- ]free')  # vegetarian is not here: vegetarian cheese and butter are dairy
+MEAT_RECORD = re.compile(r'\b(beef|veal|lamb|mutton|pork|bacon|ham|sausages?|salami|chicken|turkey|duck|goose|liver|rabbit|meat|fish|salmon|tuna|cod|hake|haddock|pollock|shrimp|prawn|mussel|squid|anchovy|sardine|trout|mackerel|herring)\b')
+DAIRY_EGG_RECORD = re.compile(r'\b(milk|cream|butter|cheese|yogurt|eggs?|custard|mayonnaise|mozzarella|honey|gelatine|lard)\b')
+PLANT_RECORD = re.compile(r'plant based|\bsoya?\b|coconut|peanut butter|stock cube')
+PLANT_CHEESE = 'plant based cheese without soybean prepacked shredded'
+
+
+def animal_clash(name, record):
+    """True when a meat-free name would get a meat or fish record, or a vegan name a dairy or egg record. Better unscored than wrong."""
+    n, r = name.lower().split(' or ')[0], str(record or '').lower()  # 'milk or plant-based alternative' is milk
+    if PLANT_RECORD.search(r):
+        return False
+    return bool((MEAT_FREE.search(n) and MEAT_RECORD.search(r)) or (VEGAN.search(n) and DAIRY_EGG_RECORD.search(r)))
+
+
 def map_name(name):
+    """(food_key, note) for a name, or (None, None). Never an animal record for a meat-free or vegan name."""
+    from recipe_wrangler.services.adaptation.food_roles import role_of
+    n = name.lower()
+    if VEGAN.search(n) and role_of(n) == 'cheese' and not re.search(r'\bsauce\b', n):
+        return PLANT_CHEESE, 'approx: plant-based cheese'
+    key, note = _map_name(name)
+    return (None, None) if animal_clash(name, key) else (key, note)
+
+
+def _map_name(name):
     """Liquid-stock rules first (beef stock is not beef); generic catch-alls last; then the first rule (list order, specific first)
     whose food type matches the name's own ("mozzarella, from cow's milk" is cheese, not milk); else the first rule that matches."""
     n = name.lower().strip()
@@ -264,10 +290,7 @@ READY = [(re.compile(r'(?<![a-z])(?:' + rx + r')(?![a-z])'), cf, record) for rx,
 
 def ready_factor(name):
     n = name.lower()
-    return next(((cf, 'estimate', record) for rx, cf, record in READY if rx.search(n)), (None, None, None))
-
-
-MEAT_FREE = re.compile(r'vegetarian|vegan|meat[- ]?free|meatless|plant[- ]based')
+    return next(((cf, 'estimate', record) for rx, cf, record in READY if rx.search(n) and not animal_clash(n, record)), (None, None, None))
 
 
 def gap_factor(name):
@@ -275,6 +298,8 @@ def gap_factor(name):
     n = name.lower()
     for rx, key, note in GAP:
         if rx.search(n):
+            if animal_clash(n, key):
+                break
             if key.startswith('avg:'):
                 if MEAT_FREE.search(n):
                     break  # 'meat-free mince' is not the red meat average
@@ -319,6 +344,17 @@ CONCITO_RULES = [  # (regex on lowercased name, CONCITO product)
     (r'olives?', 'Olives, green, pickled, canned'), (r'pesto', 'Pesto'), (r'pickle|gherkin', 'Gherkin, pickled'),
     (r'^wheat$|wheat grain|wheat kernels', 'Wheat, kernels, whole/cracked'),
 ]
+# CONCITO's own records for meat-free and vegan foods; only for names that say so. First match wins.
+MEAT_FREE_CONCITO = [
+    (r'sausage', 'Vegan sausages, soy based'), (r'bacon|rasher|lardon', 'Vegan bacon'), (r'chorizo', 'Vegan chorizo'),
+    (r'nugget', 'Vegan nuggets, soy based'), (r'schnitzel', 'Vegan schnitzels, soy based'), (r'meat ?ball', 'Vegan balls, soy based'),
+    (r'burger(?! bun)|patty|patties', 'Vegan burgers, soy based'), (r'\bham\b|salami|cold cuts', 'Vegan cold cuts'),
+    (r'chicken|turkey', 'Vegan fillet pieces'), (r'mince\b|beef', 'Vegan minced, pea based'),
+]
+VEGAN_CONCITO = [  # vegetarian mayonnaise, ice cream and butter keep their dairy or egg records
+    (r'mayo|vegannaise', 'Vegan mayo'), (r'ice cream', 'Vegan ice cream, oats'),
+    (r'(?<!peanut )\bbutter\b', 'Margarine, 70 % fat, table use, soft, vegetable fat'),
+]
 _CONCITO = None
 
 
@@ -330,7 +366,9 @@ def concito_factor(name, region):
         for x in csv.DictReader(open(CONCITO_CSV, encoding='utf-8')):
             _CONCITO[(x['product'], x['market'])] = float(x['total_kg_co2e_per_kg'])
     n = name.lower()
-    for rx, product in CONCITO_RULES:
+    first = n.split(' or ')[0]
+    rules = (VEGAN_CONCITO if VEGAN.search(first) else []) + (MEAT_FREE_CONCITO if MEAT_FREE.search(first) else [])
+    for rx, product in rules + CONCITO_RULES:
         if re.search(rx, n):
             return _CONCITO.get((product, 'GB' if str(region).lower() in ('irish', 'ie') else 'FR'))
     return None

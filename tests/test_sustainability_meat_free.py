@@ -15,7 +15,13 @@ def test_meat_free_and_vegan_foods_get_the_concito_vegan_value(name, gb_value):
         assert (round(cf, 3), source) == (gb_value, 'concito')
 
 
-@pytest.mark.parametrize('name', ['plant-based milk', 'vegan bolognese sauce', 'vegan custard', 'dairy-free milk', 'dairy-free yoghurt'])
+@pytest.mark.parametrize('name', ['plant-based milk', 'dairy-free milk alternative', 'vegan semi-skimmed milk'])
+def test_plant_milk_uses_the_soy_drink_record(name):
+    assert F.factor_for(name, 100)[2] == 'soy drink plain prepacked'
+    assert L.factor_route(name, 100)[3] == 'soy drink plain prepacked'
+
+
+@pytest.mark.parametrize('name', ['vegan bolognese sauce', 'vegan custard', 'dairy-free yoghurt'])
 def test_without_a_vegan_record_the_food_stays_unscored(name):
     assert F.factor_for(name, 100)[0] is None
     assert L.factor_route(name, 100)[0] is None

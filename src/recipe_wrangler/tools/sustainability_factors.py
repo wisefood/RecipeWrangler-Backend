@@ -179,7 +179,9 @@ def map_name(name):
     if VEGAN.search(n) and role_of(n) == 'cheese' and not re.search(r'\bsauce\b', n):
         return PLANT_CHEESE, 'approx: plant-based cheese'
     key, note = _map_name(name)
-    return (None, None) if animal_clash(name, key) else (key, note)
+    if not animal_clash(name, key):
+        return key, note
+    return ('soy drink plain prepacked', 'approx: plant milk as soy drink') if key.startswith('milk ') and not key.startswith('milk chocolate') else (None, None)
 
 
 def _map_name(name):

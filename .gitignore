@@ -89,12 +89,6 @@ CLAUDE.md
 
 # Hide local docs, notebooks, and one-off reports from repo
 /docs/*
-!/docs/ADAPTATION.md
-!/docs/MATCHING.md
-!/docs/COST.md
-!/docs/DATA.md
-!/docs/OPERATIONS.md
-!/docs/ANALYSIS.md
 /notebooks/
 /RECIPE_DATASETS.md
 /test_foodchat.py
@@ -197,6 +191,20 @@ SECURITY_INCIDENT_*.md
 !/evaluation/*/results/*.csv
 /evaluation/matching/data/*.csv
 /evaluation/matching/results/*.csv
+
+# Paper work: only code, READMEs and protocols are committed. Data and results stay local;
+# experiments/paper1/matching/ holds partner-derived and third-party data and must never be committed.
+/experiments/**
+!/experiments/**/
+!/experiments/**/*.py
+!/experiments/**/*.sh
+!/experiments/**/README.md
+!/experiments/**/PROTOCOL*.md
+!/experiments/**/HYPOTHESIS.md
+!/experiments/**/SHA256SUMS
+/experiments/**/data/
+/experiments/**/activation-backups/
+/experiments/paper1/matching/
 
 # Temporary Neo4j data written by scripts/maintenance/dump_all_lite.py
 /.neo4j-dump-staging/

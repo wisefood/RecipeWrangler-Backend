@@ -1,6 +1,8 @@
 # Nutrition evaluation
 
-Calculated nutrients per recipe, compared with the nutrition panels published with the recipes. Last updated 8 November 2026 (metrics); repair work through 11 November is listed at the end.
+Calculated nutrients per recipe, compared with the nutrition panels published with the recipes. Last updated 11 December 2026; repair work through 11 November is listed at the end.
+
+Matching fixes of 11 December 2026 came after the 8 and 10 December figures below. On recipes complete before and after, shares within 20% over all recipes move by 0.2 points or less; details are in [docs/STATUS.md](../../docs/STATUS.md).
 
 ## Living labs: final run (8 December 2026)
 

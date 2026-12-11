@@ -346,6 +346,15 @@ def fallback_title(title: str, swaps: list[tuple[str, str]]) -> str:
     return title
 
 
+def retitle(title: str, changes: list[dict]) -> str:
+    """The dish name after its meat or fish is swapped ('Lamb curry' -> 'Chicken curry'), from code. A part swap keeps the name."""
+    mince = re.compile(r'\bminced?\b', re.I)  # 'minced beef' is beef: the food is the other word
+    whole = [dict(c, source_line=mince.sub(' ', c.get('source_line') or ''), matched_label=mince.sub(' ', c['matched_label']))
+             for c in changes if c and c.get('matched_label') and not c.get('half_lentils')]
+    new = fallback_title(title, swap_words({'changes': whole}))
+    return re.sub(r'\b(sardine|prawn)s(?= (?!and\b|with\b|in\b|on\b|from\b)\w)', r'\1', new, flags=re.I)  # 'Sardine pasta bake'
+
+
 def choice_messages(title, lines, steps, pack):
     user = {'title': title, 'ingredients': [item['text'] for item in lines], 'steps': [f'{i}. {s}' for i, s in enumerate(steps, 1)],
             'candidates': [{'id': c['id'], 'change': c['summary'], 'flags': c['flags'], 'grade': f"{c['grade_before'][-1]} -> {c['grade_after'][-1]}",

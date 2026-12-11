@@ -175,14 +175,14 @@ def candidate_row(case, region, snapshot, recipe, out, c, applied):
     row = _row(case, region, 'adapted', applied_restrictions=applied)
     row.update(
         original=dict(title=out['title'], lines=lines, steps=steps),
-        adapted=dict(title=out['title'], lines=[new_text if i.position == c['position'] else t for i, t in zip(snapshot.ingredients, lines)],
+        adapted=dict(title=L.retitle(out['title'], [change]), lines=[new_text if i.position == c['position'] else t for i, t in zip(snapshot.ingredients, lines)],
                      steps=steps, changed_positions=[c['position']]),
         swap=change,
         benefit={'facet': 'sustainability', 'tip': co2_sentence(change, before, after), 'tip_source': 'code',
                  'metric': {'name': 'co2e_kg_per_serving', 'unit': 'kg CO2e', 'before': before, 'after': after, 'change': round(-c['saved_per_serving'], 3)},
                  'swap': [{'from': L.food_word(c['from_label'] or c['source_line']), 'to': L.food_word(name), 'from_record': c['from_label'], 'to_record': name}],
                  'notes': []},
-        provenance={'source': SOURCE, 'text': 'code_line_only: title and steps are not rewritten',
+        provenance={'source': SOURCE, 'text': 'code_line_only: steps are not rewritten',
                     'flags': {'changes_dish_identity': c['changes_dish_identity'], 'indicative': c['indicative'], 'cross_database': False},
                     'co2_per_serving_before': before})
     return row

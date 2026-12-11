@@ -1416,11 +1416,12 @@ def live_row(result, region):
                     adapted=dict(title=title, lines=lines + [serve], steps=steps + [serve], changed_positions=[len(lines)]),
                     benefit=dict(facet='nutrition', tip=card['benefit'], tip_source='code', metric={}, swap=[], notes=[card['note']]))
     a = result['adaptation']
+    from .nutrition_adaptation_llm import retitle
     best = (a['gates']['improvements'] or [{'metric': 'energy_kcal'}])[0]['metric']
     before, after = a['before_per_serving'].get(best), a['after_per_serving'].get(best)
     return dict(row, status='adapted', is_adapted=True, swap=a['changes'],
                 original=dict(title=title, lines=lines, steps=steps),
-                adapted=dict(title=title, lines=[x['new'] or x['old'] for x in card['ingredients']], steps=steps, changed_positions=[i for i, x in enumerate(card['ingredients']) if x['new']]),
+                adapted=dict(title=retitle(title, a['changes']), lines=[x['new'] or x['old'] for x in card['ingredients']], steps=steps, changed_positions=[i for i, x in enumerate(card['ingredients']) if x['new']]),
                 benefit=dict(facet='nutrition', tip='; '.join(f"{c['source_line']}: use {c.get('candidate_label') or 'less'}" for c in a['changes']), tip_source='code',
                              metric=dict(name=best, unit='per serving', before=before, after=after, change=None if None in (before, after) else round(after - before, 3),
                                          grade_before=a['grade_before'], grade_after=a['grade_after']), swap=[], notes=card['notes']))

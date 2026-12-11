@@ -98,9 +98,10 @@ def build_row(recipe_id, region, title, lines, steps, best, one_goal=False):
             adapted[position] = _new_line(lines[position], change)
             changed.append(position)
     order = list(lines)
+    from .nutrition_adaptation_llm import retitle
     return _row(recipe_id, region, 'adapted', swap=changes,
                 original=dict(title=title, lines=list(lines.values()), steps=steps),
-                adapted=dict(title=title, lines=list(adapted.values()), steps=steps, changed_positions=sorted(order.index(p) for p in changed)),
+                adapted=dict(title=retitle(title, changes), lines=list(adapted.values()), steps=steps, changed_positions=sorted(order.index(p) for p in changed)),
                 benefit=dict(facet='combined', tip=_tip(changes, best, one_goal), tip_source='code', **({'one_goal': best['goal']} if one_goal else {}),
                              swap=[{'from': _old_food(c), 'to': _name(c)} for c in changes if c.get('candidate_label')],
                              metric={k: best[k] for k in ('grade_before', 'grade_after', 'points_gained', 'co2_change_pct', 'kcal_change')}))

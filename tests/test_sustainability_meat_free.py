@@ -40,3 +40,10 @@ def test_plant_and_vegetarian_dairy_names_keep_their_record(name, record):
 def test_matched_animal_record_does_not_override_a_vegan_name():
     code = next(c for c, (_, rec) in L._codes().items() if 'butter' in rec.lower() and 'peanut' not in rec.lower())
     assert L.factor_route('vegan butter', 100, label='Butter, unsalted', candidate_id=f'ciqual:{code}')[1] == 'concito'
+
+
+def test_a_line_matched_by_database_code_still_gets_the_other_indicators():
+    from recipe_wrangler.tools.sustainability_calculator import sustainability_tool_vector
+    code = next(c for c, (_, rec) in L._codes().items() if rec == 'Egg, raw')
+    res = sustainability_tool_vector.func(title='t', ingredient_names=['egg'], weights=[100.0], candidate_ids=[f'ciqual:{code}'])
+    assert res['indicators']['totals']['land_use_pt'] > 0

@@ -6,6 +6,7 @@ from typing import Dict, List, Optional, Tuple
 from langchain.tools import tool
 
 from recipe_wrangler.schemas import RecipeState
+from recipe_wrangler.repositories.sustainability_references import food_key  # a code-matched record is 'Egg, raw', its key 'egg raw'
 from recipe_wrangler.tools.sustainability_factors import INDICATOR_NAMES, INDICATORS, factor_for
 
 SOURCE_LABEL = {"agribalyse": "AGRIBALYSE 3.2", "concito": "CONCITO v1.2 (fallback)", "estimate": "role average (estimate)"}
@@ -115,7 +116,7 @@ def sustainability_tool_vector(
 
     # Other AGRIBALYSE indicators: only for AGRIBALYSE-matched lines (fallbacks have none), so totals cover agribalyse_mass_share.
     per_ingredient = [
-        dict(zip(INDICATOR_NAMES, (d["weight_g"] / 1000.0 * v for v in INDICATORS[d["matched_sustainability_ingredient"]])))
+        dict(zip(INDICATOR_NAMES, (d["weight_g"] / 1000.0 * v for v in INDICATORS[food_key(d["matched_sustainability_ingredient"])])))
         if d["sustainability_match_confidence"] == "source_reviewed" else None
         for d in details
     ]

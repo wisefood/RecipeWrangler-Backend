@@ -366,14 +366,16 @@ def _best_portion_for_name(matches: list[dict], name: Optional[str]) -> Optional
         return matches[0]
 
     best = matches[0]
-    best_score = (-1, -1)
+    best_score = (-1, -1, -1)
     preparations = {"chopped", "ground", "sliced", "diced", "shredded", "whole", "halved"}
     requested = name_tokens & preparations
     for portion in matches:
         portion_tokens = _token_set(str(portion.get("portion_desc", "")))
         # Unspecified preparation should not prefer a transformed form over whole.
         unexpected = (portion_tokens & preparations) - requested - {"whole"}
-        score = (len(portion_tokens & name_tokens), -len(unexpected))
+        # With no size stated, "head" means a medium one, not whichever size the table lists first.
+        unasked_size = (portion_tokens & {"small", "large"}) - name_tokens
+        score = (len(portion_tokens & name_tokens), -len(unexpected), -len(unasked_size))
         if score > best_score:
             best = portion
             best_score = score

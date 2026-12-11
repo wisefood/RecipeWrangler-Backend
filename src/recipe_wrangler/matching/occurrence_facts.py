@@ -79,7 +79,7 @@ def stated_fat_level(name: str, original: str) -> str | None:
     from recipe_wrangler.matching.normalization import LIGHT_MEANS_FAT
     first = re.split(r'\bor\b', original or '', maxsplit=1, flags=re.I)[0]
     text = f'{name} {first}'
-    if re.search(r'\bfat[- ]free\b|\bnon-?fat\b', text, re.I):
+    if re.search(r'\bfat[- ]free\b|\bnon-?fat\b|(?<![\d.])0\s*%\s*fat\b', text, re.I):
         return 'fat_free'
     if re.search(r'\bskim(?:med)?\b', text, re.I):
         return 'skimmed'

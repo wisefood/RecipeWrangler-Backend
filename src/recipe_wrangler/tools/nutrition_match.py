@@ -91,6 +91,12 @@ _SAME_FOOD_NAMES = [(re.compile(pattern, re.IGNORECASE), replacement) for patter
     (r"^(?:real\s+|mini\s+)?(dark|milk|white)\s+chocolate\s+(?:baking\s+)?(?:chips|morsels)$", r"\1 chocolate"),
     (r"\bred\s+or\s+cayenne\s+pepper\b", "cayenne pepper"),  # one spice with two names
     (r"\blettice\b", "lettuce"),
+    (r"^(?:cold|leftover),?\s+(?=cooked\b)", ""),
+    (r"^handfuls?\s+(?:of\s+)?", ""),
+    (r"\bchapat+(?:is|i|ies)\b", "chapati"),
+    (r"\brose\s+harissa\b", "harissa"),
+    (r"\bras[- ]el[- ]hanout(?:\s+spice(?:\s+mix|\s+blend)?)?\b", "ras el hanout"),
+    (r"^(?:pure\s+)?rosewater$", "rose water"),
     (r"\bparmesan\s+shavings?\b", "parmesan"),
     (r"\bchick\s*peas?(?:\s+garbanzos?)+\b|\bgarbanzo\s+beans?\b", "chickpeas"),
     (r"\bbeetroot\s+beets?\b|\bbeets\b", "beetroot"),

@@ -161,7 +161,7 @@ _DRIED=re.compile(r'\b(?:dried|dry)\b',re.I)
 def _reviewed_values(row):
     """A public-source food outside the release: synthetic source facts carrying the citation."""
     return {'source_key':'eu','native_id':row['source'],'catalogue_key':None,'source':{'dataset':row['source']},
-        'label':row['food_name'],'values_per_100g':{m:row['values'].get(m) for m in METRICS},
+        'label':row['food_name'],'text_annotation':{'facets':{},'main_ingredient':None},'values_per_100g':{m:row['values'].get(m) for m in METRICS},
         'known_nutrients':[m for m in METRICS if row['values'].get(m) is not None],'blockers':[],'warnings':[]}
 
 
@@ -309,6 +309,9 @@ class MatchingEngine:
             return result
         facts = copy.deepcopy(row['annotation'])
         calculation = calculation_decision(result['observed_facts'],row['candidate'],facts,selected=True)
+        # A swap that cannot be calculated would turn a working match into a missing ingredient.
+        if calculation.get('kind') == 'unresolved':
+            return result
         # The regional record is kept; only its blanks come from the same-worded record it replaces.
         fills = {m:{'value':v,'source':current['native_id']} for m,v in current['values_per_100g'].items()
             if v is not None and calculation['values_per_100g'].get(m) is None}

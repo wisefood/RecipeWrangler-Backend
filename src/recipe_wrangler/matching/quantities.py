@@ -7,6 +7,7 @@ import re
 
 from recipe_wrangler.matching.evaluation.annotation_experiment import prepare_phrase
 from recipe_wrangler.matching.norwegian_portions import piece_grams
+from recipe_wrangler.matching.reviewed_aliases import STOCK_FROM_POWDER
 from recipe_wrangler.matching.source_evidence import stated_weight,quantity_source_fragment
 from recipe_wrangler.repositories.matching_store import digest
 from recipe_wrangler.tools.nutrition_completeness import finite, contribution, completeness, METRICS
@@ -84,6 +85,10 @@ _DRAINED_LEGUME_SHARE=.6
 def adjusted_weight(weight: float, original: str, matched: str='') -> float:
     """Whole-piece counts and drained tins, which a stated or estimated gross weight overstates."""
     text=original.casefold()
+    # "2 l stock, made with 3 tsp bouillon powder": the matched powder is weighed, not the water (4 g per tsp).
+    made=STOCK_FROM_POWDER.search(text)
+    if made and weight>0 and re.search(r'powder|granules|cube',matched or '',re.I):
+        return float(made[1])*(4.0 if made[2] in {'tsp','teaspoon','teaspoons'} else 12.0)
     # "1 small carrot (about 60 g)": the stated weight of the one piece beats the size estimate.
     about=re.match(r'^\s*(?:1|one|a)\s(?![^(]*\beach\b)[^(\d]*\(about (\d+(?:\.\d+)?)\s*g\)',text)
     if about and weight>0:return float(about[1])
@@ -94,7 +99,7 @@ def adjusted_weight(weight: float, original: str, matched: str='') -> float:
     # Drained when the line says so or the matched food is the drained one; a line with no amount names a food, not a tin.
     if (weight>=150 and re.search(r'\b(?:cans?|tins?|tinned|canned)\b',text) and re.search(r'\d|\ba\b|\bone\b',text)
             and (re.search(r'\b(?:drained|rinsed)\b',text) or 'drained' in (matched or '').casefold())
-            and re.search(r'\b(?:beans?|chick ?peas?|lentils?|garbanzos?)\b',text) and not re.search(r'drained weight|\d\s*g\s+drained|\bor\b',text)):
+            and re.search(r'\b(?:(?:butter)?beans?|chick ?peas?|lentils?|garbanzos?)\b',text) and not re.search(r'drained weight|\d\s*g\s+drained|\bor\b',text)):
         return weight*_DRAINED_LEGUME_SHARE
     # Brined olives drain to about half the tin on labels.
     if (weight>=150 and re.search(r'\bolives\b',text) and re.search(r'\b(?:cans?|tins?)\b',text)

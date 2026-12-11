@@ -208,6 +208,36 @@ REVIEWED_SELECTIONS['nonfat milk'] = {'alias': 'nonfat milk', 'eu_food_id': 'cof
 # whose "or" defers fat recovery) priced generic yogurt (65 kcal/100 g).
 REVIEWED_SELECTIONS['nonfat yogurt'] = {'alias': 'nonfat yogurt', 'eu_food_id': 'cofid:12-533', 'food_name': 'Yogurt, virtually fat free/diet, plain',
     'confirmed': True, 'note': 'reviewed 2026-11-30'}
+for _name, _record, _label in (('stock powder', 'nevo:842', 'Stock powder'),
+                               ('low sodium stock powder', 'nevo:1883', 'Stock powder low sodium'),
+                               ('cooked butter beans', 'cofid:13-559', 'Beans, butter, canned, re-heated, drained'),
+                               ('lean diced lamb', 'ciqual:21505', 'Lamb, shoulder, lean, raw')):
+    REVIEWED_SELECTIONS[_name] = {'alias': _name, 'eu_food_id': _record, 'food_name': _label,
+        'confirmed': True, 'note': 'chosen 2026-12-11, owner review pending'}
+for _name in ('rosewater', 'pure rosewater'):
+    REVIEWED_SELECTIONS[_name] = {**REVIEWED_SELECTIONS['rose water'], 'alias': _name, 'note': 'chosen 2026-12-11, owner review pending'}
+for _name in ('ras el hanout', 'ras-el-hanout', 'ras el hanout spice mix', 'ras-el-hanout spice mix'):
+    REVIEWED_SELECTIONS[_name] = {'alias': _name, 'eu_food_id': 'cofid:13-876', 'food_name': 'Curry powder', 'confirmed': True,
+        'approximate': 'No ras el hanout record; curry powder is a similar spice blend.', 'note': 'chosen 2026-12-11, owner review pending'}
+# Common foods the 11 December audit found unmatched when the line says steamed, toasted or boiled.
+# Fallbacks only: they never replace a working match.
+for _names, _record, _label in (
+        (('green beans',), 'cofid:13-515', 'Beans, green, boiled in unsalted water'),
+        (('hazelnuts',), 'cofid:14-874', 'Hazelnuts, kernel only'),
+        (('cashews',), 'ciqual:15054', 'Cashew nut, grilled, no added salt'),
+        (('almonds',), 'cofid:14-897', 'Almonds, toasted'),
+        (('eggs',), 'cofid:12-940', 'Eggs, chicken, whole, boiled'),
+        (('egg noodles',), 'cofid:11-724', 'Noodles, egg, medium, dried, boiled in unsalted water'),
+        (('coconut', 'desiccated coconut', 'shredded coconut', 'coconut threads'), 'cofid:14-873', 'Coconut, desiccated'),
+        (('smoked salmon',), 'cofid:16-413', 'Salmon, smoked (hot-smoked)'),
+        (('new potatoes',), 'cofid:13-495', 'Potatoes, new and salad, boiled in unsalted water, flesh and skin'),
+        (('mixed vegetables',), 'cofid:13-543', 'Vegetables, mixed, frozen, boiled in unsalted water'),
+        (('lean bacon',), 'cofid:19-644', 'Bacon loin steaks, lean, grilled'),
+        (('tiger prawns',), 'nevo:3320', 'Prawns cooked'),
+        (('nonfat greek yogurt', 'nonfat greek yoghurt'), 'nevo:5271', 'Yogurt Greek skimmed')):
+    for _name in _names:
+        REVIEWED_SELECTIONS.setdefault(_name, {'alias': _name, 'eu_food_id': _record, 'food_name': _label,
+            'confirmed': True, 'note': 'chosen 2026-12-11, owner review pending'})
 # Reviewed 2026-11-30: a line that states semi-dried/sun-dried tomatoes priced raw tomato
 # (17.5 kcal/100 g instead of 296) when the parsed name was just "tomatoes".
 REVIEWED_SELECTIONS['dried tomatoes'] = {'alias': 'dried tomatoes', 'eu_food_id': 'efsa_portugal:230001', 'food_name': 'Dried tomato',
@@ -385,9 +415,20 @@ def _irish_wording_name(key, original, matched=''):
     return None
 
 
+STOCK_FROM_POWDER = re.compile(r'\b(?:stock|broth)\b[^.;]*?\bmade (?:up )?(?:with|from|using) (\d+(?:\.\d+)?) ?(tsp|tbsp|teaspoons?|tablespoons?)\b[a-z ]*?\b(?:bouillon|stock) (?:powder|granules)', re.I)
+
+
 def preferred_name(name, region, original='', matched=''):
     """Reviewed names that replace a working match where the matched record is a known outlier or ignores the stated fat level."""
     key = ' '.join(name.casefold().split())
+    if re.search(r'\b(?:stock|broth)\b', key) and STOCK_FROM_POWDER.search(original or ''):
+        low = re.search(r'\b(?:low|reduced)[- ](?:salt|sodium)|\b(?:salt|sodium)[- ]reduced', f'{key} {original}', re.I)
+        return 'low sodium stock powder' if low else 'stock powder'
+    # The "butter bean" record found by retrieval is the French yellow bean, not the lima bean.
+    if re.fullmatch(r'butter ?beans?', key) and not re.search(r'\bdried\b', original or '', re.I):
+        return 'cooked butter beans'
+    if key == 'lamb' and re.search(r'\blean diced lamb\b', original or '', re.I):
+        return 'lean diced lamb'
     if region == 'irish' and (stated := _irish_wording_name(key, original or '', matched or '')):
         return stated
     if region in {'irish', 'eu'} and re.fullmatch(r'(?:vegetable|veg|vegetable or beef) (?:stock|broth|bouillon)', key):

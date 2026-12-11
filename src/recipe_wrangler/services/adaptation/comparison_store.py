@@ -326,7 +326,7 @@ def load_active_snapshot(recipe_id: str, nutrition_source: NutritionSource, *,
         original = detail.get("original_ingredient_text") or ""
         resolved = resolve_quantity(detail.get("ingredient") or detail.get("name"), detail["weight_g"], original)
         if (resolved.get("quantity_evidence") or {}).get("kind") == "explicit_source_mass":
-            current = effective_quantity(resolved, original)
+            current = effective_quantity(resolved, original, detail.get('matched_nutritional_ingredient') or '')
             if not _same_number(current["weight_g"], detail["weight_g"]):
                 raise ComparisonLoadError("source_mass_requires_baseline_recalculation")
         # Explicit source mass does not establish an edible/raw/cooked state basis.

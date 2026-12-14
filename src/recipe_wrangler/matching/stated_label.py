@@ -33,14 +33,24 @@ def _heading(text):
     return _words(text.partition(',')[0]) if ',' in text else None
 
 
+# Kitchen preparation is not a kind of food: "onion, finely chopped" must not pull "Onions, frozen, chopped" over "Onions, raw".
+PREPARATION_WORDS = frozenset({'chopped', 'finely', 'roughly', 'coarsely', 'thinly', 'sliced', 'diced', 'minced', 'shredded', 'grated',
+                               'crushed', 'cubed', 'halved', 'quartered', 'peeled', 'trimmed', 'unprepared', 'prepared'})
+# A storage form the line does not state is a different food on the label (and in the nutrients).
+STORAGE_WORDS = frozenset({'frozen', 'canned', 'tinned', 'dried', 'dehydrated', 'pickled', 'smoked', 'brined'})
+
+
 def _closer(stated, labels, current):
-    """Among records filed under the line's own heading, the one carrying more of the stated words."""
+    """Among records filed under the line's own heading, the one carrying more of the stated words.
+    Preparation words do not count, and a record that adds a storage form the line does not state is never closer."""
     head = _heading(stated)
     if not head or _heading(current) != head:
         return None
-    wanted = _words(stated)
-    score = lambda label: (len(_words(label) & wanted), -len(_words(label) - wanted))
-    best = max((label for label in labels if _heading(label) == head), key=score, default=None)
+    said = _words(stated)
+    wanted = said - PREPARATION_WORDS
+    score = lambda label: (len(_words(label) & wanted), -len(_words(label) - wanted - PREPARATION_WORDS))
+    allowed = (label for label in labels if _heading(label) == head and not (_words(label) & STORAGE_WORDS) - said)
+    best = max(allowed, key=score, default=None)
     return best if best and score(best) > score(current) else None
 
 

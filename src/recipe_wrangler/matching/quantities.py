@@ -90,8 +90,9 @@ def adjusted_weight(weight: float, original: str, matched: str='') -> float:
     if made and weight>0 and re.search(r'powder|granules|cube',matched or '',re.I):
         return float(made[1])*(4.0 if made[2] in {'tsp','teaspoon','teaspoons'} else 12.0)
     # "1 small carrot (about 60 g)": the stated weight of the one piece beats the size estimate.
+    # A container's "about" weight is the gross tin or jar: the drained rule below still applies to it.
     about=re.match(r'^\s*(?:1|one|a)\s(?![^(]*\beach\b)[^(\d]*\(about (\d+(?:\.\d+)?)\s*g\)',text)
-    if about and weight>0:return float(about[1])
+    if about and weight>0 and not re.search(r'\b(?:cans?|tins?|jars?|packs?|packets?|cartons?|pouch(?:es)?)\b',text):return float(about[1])
     count=re.match(r'^\s*(\d+)\b(?!\s*(?:g|kg|x|×|-))',text)
     if count and not re.search(r'\d\s*(?:g|kg)\b',text):
         for pattern,grams in _PIECE_GRAMS:

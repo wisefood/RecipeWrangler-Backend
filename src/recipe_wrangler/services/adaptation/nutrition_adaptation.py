@@ -218,6 +218,70 @@ def totals(snapshot, weights):
     return out
 
 
+def improvements_of(before, after):
+    """Every real improvement (beyond rounding) per serving: lower energy, sugar, saturated fat and sodium, higher fibre and protein."""
+    improvements = []
+    for m in GUARDED:
+        gain = (after[m] - before[m]) if m in ('fibre_g', 'protein_g') else (before[m] - after[m])
+        if gain > ROUNDING_TOLERANCE[m] + 1e-12 and before[m] > 0:
+            improvements.append({'metric': m, 'gain_per_serving': round(gain, 4), 'relative': round(gain / before[m], 4)})
+    return improvements
+
+
+WHOLEGRAIN_SWAP = re.compile(r'\b(whole\w*|brown|barley|\w*grain\w*|quinoa|oats?|oatmeal|bulgu?r|spelt|rye|bran)\b', re.I)
+
+
+def is_wholegrain_swap(changes):
+    """A swap to a wholegrain food, read from each change's category, candidate label or reason ('brown_rice',
+    'Barley, wholegrain, raw', 'use wholemeal pasta in place of white pasta')."""
+    return any(WHOLEGRAIN_SWAP.search(' '.join(str(ch.get(k) or '') for k in ('category', 'candidate_label', 'reason')).replace('_', ' '))
+               for ch in changes or [])
+
+
+def _sizable(improvement):
+    return improvement.get('gain_per_serving', 0) + 1e-9 >= MATERIAL_ABS.get(improvement['metric'], 0) / 2
+
+
+def lead_improvement(improvements, changes=None):
+    """The nutrient that best states what a swap improves, or None without any gain.
+
+    The largest relative gain among the gains of at least half the policy's material amount (MATERIAL_ABS), so
+    2 -> 1 mg of sodium cannot read as "50% less salt". Protein never leads (a swap is not sold as healthier for its
+    protein), and fibre leads only for a wholegrain swap: other swaps change fibre through differences between food
+    tables (tinned to cooked beans, a lower-salt version), the same rule as nutrition_adaptation_llm.benefit_metric.
+    Without such a gain, the largest relative gain of all.
+
+    `improvements` lists nutrients in a fixed order; taking the first one let a 0.15 g sugar dip stand for a
+    wholemeal swap that adds 1.5 g of fibre.
+    """
+    if not improvements:
+        return None
+    eligible = [x for x in improvements if x['metric'] != 'protein_g' and (x['metric'] != 'fibre_g' or is_wholegrain_swap(changes))]
+    sizable = [x for x in eligible if _sizable(x)]
+    return max(sizable or eligible or improvements, key=lambda x: x.get('relative', 0))['metric']
+
+
+def restate_benefit_metric(answer):
+    """Point a stored nutrition answer's `benefit.metric` at its lead improvement (see lead_improvement), recomputed
+    from the answer's own `nutrients_per_serving` and `swap`. Changes `answer` in place; returns True if it changed.
+
+    Only a sizable lead replaces the stored metric: without one the stored choice is not clearly worse. Leaves alone
+    answers without a per-nutrient metric (enrichment, sustainability, combined) or without complete before/after
+    values, so running it again changes nothing.
+    """
+    metric = ((answer or {}).get('benefit') or {}).get('metric') or {}
+    values = (answer or {}).get('nutrients_per_serving') or {}
+    before, after = values.get('before') or {}, values.get('after') or {}
+    if metric.get('name') not in GUARDED or any(not isinstance(v.get(m), (int, float)) for v in (before, after) for m in GUARDED):
+        return False
+    improvements = improvements_of(before, after)
+    best = lead_improvement(improvements, answer.get('swap'))
+    if best is None or best == metric['name'] or not any(x['metric'] == best and _sizable(x) for x in improvements):
+        return False
+    answer['benefit']['metric'] = dict(metric, name=best, before=before[best], after=after[best], change=round(after[best] - before[best], 3))
+    return True
+
+
 def gates(before, after, grade_before, grade_after):
     """User criteria: meaningful_nutrient_v1 benefit floors OR better letter; no material worsening."""
     tradeoffs, material = [], []
@@ -235,12 +299,7 @@ def gates(before, after, grade_before, grade_after):
         if before[m] > 0 and reduction + 1e-9 >= MIN_REDUCTION[m] and reduction / before[m] + 1e-12 >= MIN_RELATIVE_REDUCTION:
             meaningful.append({'metric': m, 'reduction_per_serving': round(reduction, 3), 'relative': round(reduction / before[m], 4)})
     worse_letter = GRADE[grade_after] > GRADE[grade_before]
-    # Every real improvement (beyond rounding): lower negatives, higher fibre/protein.
-    improvements = []
-    for m in GUARDED:
-        gain = (after[m] - before[m]) if m in ('fibre_g', 'protein_g') else (before[m] - after[m])
-        if gain > ROUNDING_TOLERANCE[m] + 1e-12 and before[m] > 0:
-            improvements.append({'metric': m, 'gain_per_serving': round(gain, 4), 'relative': round(gain / before[m], 4)})
+    improvements = improvements_of(before, after)
     # A letter flip only counts with a real change: >=10% (the policy's relative floor) on any score nutrient,
     # lower negatives or higher fibre/protein - not a grade-boundary flip from a trivial edit.
     better_letter = GRADE[grade_after] < GRADE[grade_before] and any(x['relative'] + 1e-12 >= MIN_RELATIVE_REDUCTION for x in improvements)
@@ -1417,7 +1476,7 @@ def live_row(result, region):
                     benefit=dict(facet='nutrition', tip=card['benefit'], tip_source='code', metric={}, swap=[], notes=[card['note']]))
     a = result['adaptation']
     from .nutrition_adaptation_llm import retitle
-    best = (a['gates']['improvements'] or [{'metric': 'energy_kcal'}])[0]['metric']
+    best = lead_improvement(a['gates']['improvements'], a['changes']) or 'energy_kcal'
     before, after = a['before_per_serving'].get(best), a['after_per_serving'].get(best)
     return dict(row, status='adapted', is_adapted=True, swap=a['changes'],
                 original=dict(title=title, lines=lines, steps=steps),

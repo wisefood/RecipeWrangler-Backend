@@ -277,6 +277,30 @@ def test_stated_can_outranks_dried_read_from_patted_dry(monkeypatch):
     assert result['decision']['reason']=='resolved:canned chickpeas'
 
 
+def test_refusal_for_an_unstated_record_retries_with_the_stated_state(monkeypatch):
+    from unittest.mock import Mock
+    from recipe_wrangler.matching import runtime
+    engine=object.__new__(runtime.MatchingEngine)
+    engine.source_descriptions=set();engine.source_description_rows={}
+    engine.annotator=Mock();engine.foodex=None;engine.ids={}
+    engine.records={};engine.profiles={};engine.annotations={};engine.source_cache={}
+    engine.aliases=[];engine.alias_index={}
+    facets={'preservation_methods':[],'preparation_state':'cooked','drainage_status':None}
+    monkeypatch.setattr(runtime,'recover_occurrence_facts',lambda name,*args:{'input_text':name,'facets':dict(facets),
+        'main_ingredient':'chickpea','occurrence_recovery':{'conflicts':[],'recovered':[]}})
+    monkeypatch.setattr(runtime,'SourceNutrientPolicy',lambda *args:Mock())
+    gate=Mock();gate.audit=[]
+    monkeypatch.setattr(runtime,'CompatibilityGatedCatalogue',lambda *args,**kwargs:gate)
+    def match(name,region,**kwargs):
+        if name.split()[0] in {'cooked'}:return {'match':None,'source_key':'eu','confidence':'none','reason':'resolved:'+name,'matched_name':'Chickpeas, cooked'}
+        return {'match':None,'source_key':'eu','confidence':'none','reason':'vetoed_same_identity_unstated_state'}
+    monkeypatch.setattr(runtime.nm,'best_nutrition_match',match)
+    monkeypatch.setattr(runtime,'choose_supported_occurrence_candidate',lambda *args:None)
+    monkeypatch.setattr(runtime,'calculation_decision',lambda *args,**kwargs:{'kind':'unresolved'})
+    result=engine.resolve('chickpeas','eu','200g cooked chickpeas')
+    assert result['decision']['reason']=='resolved:cooked chickpeas'
+
+
 def test_comma_free_source_label_is_restored_after_a_shortened_head():
     assert source_description_name('cream', '90g Cream sour', {'cream sour'}) == 'Cream sour'
     assert source_description_name('cream', '90g Cream sour', set()) == 'cream'

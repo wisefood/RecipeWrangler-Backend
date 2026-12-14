@@ -7,7 +7,7 @@ import json
 import re
 from collections.abc import Callable
 
-from recipe_wrangler.matching.contextual_parser import _COOKING
+from recipe_wrangler.matching.contextual_parser import FORTIFICATION_CLAUSE, _COOKING
 from recipe_wrangler.utils.food_identity import compare_identities
 from recipe_wrangler.matching.alternatives import selected_source_branch
 
@@ -82,7 +82,7 @@ def stated_fat_level(name: str, original: str) -> str | None:
     from recipe_wrangler.matching.normalization import LIGHT_MEANS_FAT
     first = re.split(r'\bor\b', original or '', maxsplit=1, flags=re.I)[0]
     text = f'{name} {first}'
-    if re.search(r'\bfat[- ]free\b|\bnon-?fat\b', text, re.I):
+    if re.search(r'\bfat[- ]free\b|\bnon-?fat\b|(?<![\d.])0\s*%\s*fat\b', text, re.I):
         return 'fat_free'
     if re.search(r'\bskim(?:med)?\b', text, re.I):
         return 'skimmed'
@@ -108,6 +108,19 @@ def recover_occurrence_facts(name: str, original: str, annotate: Callable[[str],
     if not original.strip():
         recovery['deferred_reason'] = 'missing_original_text'
         return result
+    # "Beef, eye of round, ..., raw": the last part states the state, whatever else defers below.
+    if re.search(r',\s*raw\s*$', original, re.I) and not result['facets'].get('preparation_state'):
+        result['facets']['preparation_state'] = 'raw'
+        recovery['recovered'].append({'field': 'preparation_state', 'value': 'raw',
+                                      'evidence': [{'quote': 'raw', 'status': 'stated', 'spans': []}]})
+    # Likewise "..., cooked, ..." as its own part, unless the line also names something raw.
+    stated = re.search(r',\s*(cooked)(?=\s*(?:,|$|\((?![^)]*\braw\b)|and (?:shredded|chopped|diced|sliced)\b))', original, re.I) or (
+        name and re.search(rf'\b(fried|grilled|roasted|boiled|steamed|poached|braised)\s+{re.escape(name)}\b', original, re.I))
+    if (stated and not re.search(r'\b(?:raw|uncooked)\b|\([^)]*,\s*cooked', original, re.I)
+            and not result['facets'].get('preparation_state')):
+        result['facets']['preparation_state'] = 'cooked'
+        recovery['recovered'].append({'field': 'preparation_state', 'value': 'cooked', 'evidence': [{
+            'quote': stated[1], 'status': 'stated', 'spans': [{'start': stated.start(1), 'end': stated.end(1)}]}]})
     selected = selected_source_branch(name, original)
     source_text = selected or original
     if selected:
@@ -119,7 +132,7 @@ def recover_occurrence_facts(name: str, original: str, annotate: Callable[[str],
         colour=name.split()[0].casefold()
         if colour in {rice[2].casefold(),rice[3].casefold()}:
             source_text=original[:rice.start()]+rice[1]+' '+colour+' rice'+original[rice.end():]
-    if AMBIGUOUS.search(source_text) or AMBIGUOUS.search(name):
+    if AMBIGUOUS.search(FORTIFICATION_CLAUSE.sub('', source_text)) or AMBIGUOUS.search(FORTIFICATION_CLAUSE.sub('', name)):
         recovery['deferred_reason'] = 'ambiguous_food_or_modifier_scope'
         return result
     source = copy.deepcopy(annotate(source_text))
@@ -159,11 +172,15 @@ def recover_occurrence_facts(name: str, original: str, annotate: Callable[[str],
             claims['packing_medium'] = medium[1].casefold()
             evidence.append({'field': 'facets.packing_medium', 'quote': medium.group(),
                              'polarity': 'asserted'})
-    for field in FIELDS:
-        value = claims.get(field)
+    qualifier_fields = ('flavours',)
+    for field in (*FIELDS, *qualifier_fields):
+        is_qualifier = field in qualifier_fields
+        target = result['qualifiers'] if is_qualifier else result['facets']
+        evidence_field = ('qualifiers.' if is_qualifier else 'facets.') + field
+        value = (source['qualifiers'] if is_qualifier else claims).get(field)
         if value is None or value == []:
             continue
-        support = [e for e in evidence if e['field'] == 'facets.' + field]
+        support = [e for e in evidence if e['field'] == evidence_field]
         if field == 'drainage_status':
             support += [e for e in evidence if e['field'] == 'facets.processes'
                         and re.search(r'\b(?:drained|rinsed)\b', e['quote'], re.I)]
@@ -181,7 +198,7 @@ def recover_occurrence_facts(name: str, original: str, annotate: Callable[[str],
         if any(re.search(r'\b(?:for|to)(?:\s+be)?\s*$', original[:original.find(e['quote'])], re.I)
                for e in support):
             continue
-        old = result['facets'].get(field)
+        old = target.get(field)
         if old == value:
             continue
         supported_extension = isinstance(old, list) and isinstance(value, list) and set(old) <= set(value)
@@ -195,7 +212,7 @@ def recover_occurrence_facts(name: str, original: str, annotate: Callable[[str],
                                          for m in re.finditer(re.escape(e['quote']), original)
                                          if not selected or (m.start() >= original.index(selected)
                                              and m.end() <= original.index(selected) + len(selected))]})
-        result['facets'][field] = copy.deepcopy(value)
+        target[field] = copy.deepcopy(value)
         recovery['recovered'].append({'field': field, 'value': value, 'evidence': assertions})
     # The name and its text annotation remain intact; source spans refer to the
     # separately stored original line, never to the quantity-free name.
@@ -209,6 +226,8 @@ def occurrence_key(facts: dict) -> str:
                'conflicts': recovery['conflicts'], 'version': VERSION,
                'inferred': sorted(r['field'] for r in recovery['recovered']
                                   if any(e['status'] != 'stated' for e in r['evidence']))}
+    if flavours := facts.get('qualifiers', {}).get('flavours'):
+        payload['flavours'] = flavours
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
 
 

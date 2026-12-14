@@ -2,6 +2,10 @@
 
 **No accuracy evaluation exists.** There is no open English recipe dataset with independent full-recipe footprint ground truth. Public sets (RecipeEmission, GreenFoodLens) are modelled estimates, and shared reference factors cannot give an independent accuracy claim. Last updated 4 November 2026.
 
+## Proxy checks, 9 December 2026
+
+No independent ground truth exists, but one proxy reference was kept after 8-9 December comparisons (nothing deployed, stored scores unchanged). Dijon school meals (AGRIBALYSE 3.0, 249 meals, full run, [results](../../docs/paper-1-results.md#5-sustainability-dijon-school-meals), script `scripts/dijon_eval.py`): Spearman 0.84 on 333 sub-recipe factors, 0.80 on all 249 meals, 0.92 on the 26 fully matched meals; median ours/theirs 0.92 on raw-state and 0.76 on cooked/canned reference records. Indicators from AGRIBALYSE 3.2 (EF score, land use in Pt, AWARE water) are now returned by `sustainability_tool_vector` (`indicators`); stored profiles unchanged. Share of stored ingredient mass on an AGRIBALYSE record: 88.0% to 94%. Claim supported: ranking agreement with proxies and exact agreement where the same table is used; no claim on absolute level.
+
 ## What was done
 
 | Item | Result |

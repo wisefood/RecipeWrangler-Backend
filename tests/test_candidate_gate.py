@@ -335,3 +335,127 @@ def test_facet_retrieval_finds_supported_wholegrain_without_quantity_text(gate):
     assert [r['id'] for r in gate.query('test','pasta')]==['whole']
     assert gate.catalogue.query.call_args_list[1].args==('test','pasta wholemeal')
     assert gate.input_facts()['input_text']=='pasta'
+
+
+@pytest.mark.parametrize('name,stated,good,bad,identity', [
+    ('root beer', 'Beverages, carbonated, root beer', 'Carbonated beverage, root beer',
+     'Carbonated beverage, cola', 'root beer'),
+    ('corn chex', 'Cereals ready-to-eat, General Mills, Corn Chex',
+     'Cereals ready-to-eat, General Mills Corn Chex', 'Cereal, corn flakes', 'corn chex'),
+    ('orange juice', 'Orange juice, chilled, includes from concentrate, with added calcium and vitamin D',
+     'Orange juice, chilled, includes from concentrate, fortified with calcium and vitamin D',
+     'Orange juice with yogurt', 'orange juice'),
+    ('roasted turkey', 'Turkey, whole, meat only, cooked, roasted',
+     'Turkey, whole, meat only, cooked, roasted', 'Turkey, whole, meat only, raw', 'turkey'),
+])
+def test_catalogue_labels_keep_food_identity_and_preparation(name, stated, good, bad, identity):
+    from recipe_wrangler.matching.occurrence_facts import recover_occurrence_facts
+    from recipe_wrangler.matching.runtime import build_annotator
+
+    provider = Mock(errors=[])
+    provider.query.return_value = [{'id': 'bad', 'document': bad}, {'id': 'good', 'document': good}]
+    gate = CompatibilityGatedCatalogue(provider, build_annotator())
+    facts = recover_occurrence_facts(name, stated, gate.annotate)
+    assert facts['main_ingredient'] == gate.annotate(good)['main_ingredient'] == identity
+    if identity == 'orange juice':
+        assert facts['facets']['fortification'] == gate.annotate(good)['facets']['fortification'] == 'fortified'
+        assert [food['identity'] for food in gate.annotate(bad)['foods']] == ['orange juice', 'yogurt']
+    gate.begin_input(name, facts)
+    assert [candidate['id'] for candidate in gate.query('test', name)] == ['good']
+    if name in {'root beer', 'corn chex'}:
+        from recipe_wrangler.tools.nutrition_match import best_nutrition_match, matching_backend
+
+        for candidate in provider.query.return_value:
+            candidate['distance'] = 0.1
+        with matching_backend(gate, {}):
+            decision = best_nutrition_match(name, 'eu', identity_name=name)
+        assert decision['match']['id'] == 'good'
+
+
+@pytest.mark.parametrize('flavour,other', [('lemonade', 'strawberry'), ('orange', 'grape')])
+def test_explicit_drink_flavour_survives_generic_parse(flavour, other):
+    from recipe_wrangler.matching.occurrence_facts import occurrence_key, recover_occurrence_facts
+    from recipe_wrangler.matching.product_identity import flavoured_beverage_name
+    from recipe_wrangler.matching.runtime import build_annotator
+    from recipe_wrangler.tools.nutrition_match import best_nutrition_match, matching_backend
+
+    provider = Mock(errors=[])
+    provider.query.return_value = [
+        {'id': 'wrong', 'document': f'{other}-flavor beverage mix, powder', 'distance': 0.01},
+        {'id': 'generic', 'document': 'Other beverages, powder', 'distance': 0.02},
+        {'id': 'right', 'document': f'{flavour}-flavor drink, powder', 'distance': 0.12},
+    ]
+    gate = CompatibilityGatedCatalogue(provider, build_annotator())
+    facts = recover_occurrence_facts('beverages', f'beverages, {flavour}-flavor drink, powder', gate.annotate)
+    assert facts['qualifiers']['flavours'] == [flavour]
+    different = recover_occurrence_facts('beverages', f'beverages, {other}-flavor drink, powder', gate.annotate)
+    assert occurrence_key(facts) != occurrence_key(different)
+    gate.begin_input('beverages', facts)
+    name = flavoured_beverage_name(facts)
+    assert name
+    with matching_backend(gate, {}):
+        decision = best_nutrition_match(name, 'eu', identity_name=name)
+    assert decision['match']['id'] == 'right'
+    for candidate_id in ('wrong', 'generic'):
+        row = next(entry for entry in gate.audit if entry['candidate_id'] == candidate_id)
+        assert any(rule['rule_id'] == 'product.flavours' for rule in row['blocking_rules'])
+
+
+def test_named_sweetener_is_a_refinement_of_one_drink():
+    from recipe_wrangler.matching.runtime import build_annotator
+
+    annotation = build_annotator().annotate('fruit-flavored drink, dry powder, with aspartame')
+    assert annotation['main_ingredient'] == 'beverage'
+    assert annotation['qualifiers']['flavours'] == ['fruit']
+    assert annotation['qualifiers']['added_ingredients'] == ['aspartame']
+
+
+@pytest.mark.parametrize('name,other', [
+    ('club soda', 'tonic water'),
+    ('ginger ale', 'club soda'),
+    ('tonic water', 'ginger ale'),
+    ('root beer', 'tonic water'),
+])
+def test_carbonated_catalogue_prefix_preserves_the_specific_drink(name, other):
+    from recipe_wrangler.matching.runtime import build_annotator
+    from recipe_wrangler.tools.nutrition_match import best_nutrition_match, matching_backend
+
+    provider = Mock(errors=[])
+    provider.query.return_value = [
+        {'id': 'wrong', 'document': f'Carbonated beverage, {other}', 'distance': 0.01},
+        {'id': 'right', 'document': f'Carbonated beverage, {name}', 'distance': 0.12},
+    ]
+    gate = CompatibilityGatedCatalogue(provider, build_annotator())
+    for label in (f'Beverages, carbonated, {name}', f'Carbonated beverage, {name}'):
+        annotation = gate.annotate(label)
+        assert annotation['main_ingredient'] == name
+        assert annotation['qualifiers']['carbonation'] == 'carbonated'
+    gate.begin_input(name)
+    with matching_backend(gate, {}):
+        decision = best_nutrition_match(name, 'eu', identity_name=name)
+    assert decision['match']['id'] == 'right'
+    assert any(entry['candidate_id'] == 'wrong' and entry['blocked'] for entry in gate.audit)
+
+
+@pytest.fixture
+def turkey_gate():
+    terms=[{'term_id':'0','preferred_label':'turkey','definition':'','curation_status':'',
+            'labels':[{'text':'turkey','type':'preferred'}]}]
+    parser=ContextualParser(IngredientDictionary({'schema_version':1,'terms':terms}),{'0':{'meat'}})
+    return CompatibilityGatedCatalogue(Mock(errors=[]),HybridAnnotator(parser))
+
+
+def test_unstated_preparation_is_not_a_fallback_for_a_vetoed_same_food(turkey_gate):
+    turkey_gate.begin_input('roasted turkey')
+    turkey_gate.catalogue.query.return_value=[
+        {'id':'raw','document':'Turkey, raw'},{'id':'junior','document':'Turkey, junior'}]
+    turkey_gate.query('test','roasted turkey')
+    assert turkey_gate.unstated_fallback('Turkey, junior')
+    assert not turkey_gate.unstated_fallback('Turkey, roasted')
+
+
+def test_unvetoed_or_raw_inputs_accept_unstated_records(turkey_gate):
+    turkey_gate.begin_input('turkey')
+    turkey_gate.catalogue.query.return_value=[{'id':'junior','document':'Turkey, junior'}]
+    turkey_gate.query('test','turkey')
+    assert not turkey_gate.unstated_fallback('Turkey, junior')

@@ -97,6 +97,10 @@ _ROWS: tuple = (
     (r"\bstrawberries\b", {"each": 18.0}, "USDA"),
     (r"\bgrapes\b", {"bunch": 150.0}, "convention"),
     (r"\balmonds\b", {"each": 1.2}, "USDA"),
+    (r"\bpistachios\b|\bpistachio nuts?\b", {"each": 0.6}, "USDA"),
+    (r"\bpecans\b|\bpecan (?:nuts?|halves)\b", {"each": 1.5}, "USDA"),
+    (r"\bcashews\b|\bcashew nuts?\b", {"each": 1.6}, "USDA"),
+    (r"\bhazelnuts\b", {"each": 1.4}, "USDA"),
     (r"\brhubarb\b", {"each": 51.0, "piece": 51.0, "stalk": 51.0}, "USDA"),
     # ---- lettuce / leaves / herbs -----------------------------------------------------
     (r"\bbaby (?:cos|gem|mignonette)\b.*\blettuces?\b|\blettuces?\b.*\bbaby\b|\blittle gem\b|\bbaby gem\b|\bmignonette\b", {"leaf": 5.0, "each": 150.0}, "convention"),

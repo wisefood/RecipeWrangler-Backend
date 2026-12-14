@@ -8,9 +8,17 @@ from dataclasses import dataclass
 
 _OR_RE = re.compile(r"\s+\(?or\s+(?!(?:until|when|as|more|less|to taste)\b)", re.IGNORECASE)
 _SHARED_HEADS = frozenset(
-    {"cube", "juice", "mushroom", "oil", "pasta", "pepper", "rice", "soup", "steak", "stock"}
+    {"cube", "jam", "juice", "mushroom", "oil", "pasta", "pepper", "rice", "soup", "steak", "stock", "vermicelli"}
 )
 _COMPLETE_FIRST_WORDS = frozenset({"chive", "passata"})
+# Words that never name a food on their own: "mature or extra mature cheddar" is cheddar, not "mature".
+_QUALIFIERS = frozenset(
+    "mature mild extra fresh frozen dried canned tinned raw cooked smoked unsmoked white brown wholemeal "
+    "wholegrain red green yellow dark light plain natural small medium large sweet low reduced fat free "
+    "whole skimmed skim semi".split()
+)
+# Kinds that may head the second option but also name foods, so they never count as a first option.
+_SECOND_OPTION_KINDS = frozenset({"milk", "rye", "seeded", "napa", "black"})
 _TRAILING_FACETS = frozenset(
     {"raw", "cooked", "dried", "frozen", "canned", "tinned", "prepared", "reconstituted"}
 )
@@ -96,6 +104,14 @@ def _complete_first_branch(first: str, second: str) -> str:
     if not first_words or not second_words:
         return first
 
+    # "white or mixed beans" offers a mixture, so its noun is not "white beans" specifically.
+    if _QUALIFIERS.issuperset(first_words) and second_words[0] not in {"mixed", "other"}:
+        words = second.split()
+        dropped = _QUALIFIERS | _SECOND_OPTION_KINDS
+        while len(words) > 1 and dropped.issuperset(re.findall(r"[a-z]+", words[0].casefold())):
+            words.pop(0)
+        return " ".join([first, *words])
+
     # "broth or stock, beef, dehydrated" carries the comma qualifiers to broth.
     if first_words[-1] == "broth" and second_words[0] == "stock":
         suffix = re.sub(r"^stock\b", "", second, count=1, flags=re.IGNORECASE)
@@ -106,8 +122,10 @@ def _complete_first_branch(first: str, second: str) -> str:
         return first
     shared_head = " ".join(head_words[-2:]) if head_words[-2:] in (["stock", "cube"], ["bell", "pepper"]) else head_words[-1]
     first_head = first_words[-1]
-    if first_words in (["beef"], ["lamb"]) and shared_head in {"stock", "soup"}:
-        return f"{first} {shared_head}"
+    if first_words in (["beef"], ["lamb"], ["chicken"], ["vegetable"]):
+        for position, word in enumerate(head_words):
+            if word in {"stock", "soup"}:  # "chicken or vegetable stock powder" is not chicken
+                return " ".join([first, *head_words[position:]])
     if (
         head_words[-1] not in _SHARED_HEADS
         or head_words[-1] in first_words

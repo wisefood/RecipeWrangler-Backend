@@ -47,7 +47,8 @@ def _public_cost_facet(debug: object) -> list[dict[str, Any]] | None:
 
     if not isinstance(debug, Mapping):
         return None
-    cost_profile = debug.get("cost_profile")
+    # The profiling pipeline nests it under "profiling"; backfilled rows hold it at the top level.
+    cost_profile = debug.get("cost_profile") or (debug.get("profiling") or {}).get("cost_profile")
     if not isinstance(cost_profile, Mapping):
         return None
     raw = cost_profile.get("cost_facet")

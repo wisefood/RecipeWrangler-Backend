@@ -1,8 +1,10 @@
 """GET /api/v1/recipes/{id}/adaptations reads one stored row; the database is mocked."""
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from recipe_wrangler.repositories import recipe_adaptations as repo
+from recipe_wrangler.services.adaptation import adaptation_row as ar
 from recipe_wrangler.services.adaptation.router import router
 
 app = FastAPI()
@@ -15,8 +17,17 @@ ADAPTED = dict(recipe_id="r1", mode="sustainability", region="IE", version="2026
 NONE = dict(ADAPTED, status="no_suggestion", is_adapted=False, reason_code="no_lower_impact_option", original=None, adapted=None, swap=None, benefit=None)
 
 
+@pytest.fixture(autouse=True)
+def clean_background_runs(monkeypatch):
+    monkeypatch.setattr(ar, "_background_runs", {})
+
+
 def fake(row):
     return lambda recipe_id, mode, region: dict(row) if row else None
+
+
+def fake_any(row):
+    return lambda recipe_id, mode: dict(row) if row else None
 
 
 def test_adapted_row_is_returned(monkeypatch):
@@ -31,21 +42,42 @@ def test_no_suggestion_row_carries_the_reason_sentence(monkeypatch):
     assert body["is_adapted"] is False and body["reason_code"] == "no_lower_impact_option" and "lower-impact" in body["reason"]
 
 
-def test_cost_runs_its_engine_and_a_recipe_without_profile_is_not_scored(monkeypatch):
+def test_cost_runs_its_engine_in_the_background_and_a_recipe_without_profile_is_not_scored(monkeypatch):
     from fastapi import HTTPException
     from recipe_wrangler.services.adaptation import service
     monkeypatch.setattr(repo, "get_adaptation", fake(None))
+    monkeypatch.setattr(repo, "get_any_adaptation", fake_any(None))
     monkeypatch.setattr(service, "_load_profile", lambda *a: (_ for _ in ()).throw(HTTPException(404)))
+    first = client.get("/api/v1/recipes/nope/adaptations", params={"region": "HU", "mode": "cost"}).json()
+    assert first["status"] == "pending" and first["is_adapted"] is False
     body = client.get("/api/v1/recipes/nope/adaptations", params={"region": "HU", "mode": "cost"}).json()
     assert body["status"] == "not_scored" and body["is_adapted"] is False
 
 
-def test_missing_row_runs_the_modes_engine(monkeypatch):
-    from recipe_wrangler.services.adaptation import adaptation_row as ar
+def test_missing_region_answers_from_the_home_region_row_marked_with_it(monkeypatch):
     monkeypatch.setattr(repo, "get_adaptation", fake(None))
+    monkeypatch.setattr(repo, "get_any_adaptation", fake_any(ADAPTED))
+    body = client.get("/api/v1/recipes/r1/adaptations", params={"region": "EU", "mode": "sustainability"}).json()
+    assert body["region"] == "IE" and body["region_fallback"] is True and body["requested_region"] == "EU"
+    assert body["is_adapted"] is True and body["adapted"]["title"] == "Chicken stew"
+
+
+def test_missing_row_returns_pending_then_the_poll_serves_the_engine_result(monkeypatch):
+    monkeypatch.setattr(repo, "get_adaptation", fake(None))
+    monkeypatch.setattr(repo, "get_any_adaptation", fake_any(None))
     monkeypatch.setitem(ar.MODES, "nutrition", (lambda *a: dict(ADAPTED, mode="nutrition", source="live"), False, {}))
+    first = client.get("/api/v1/recipes/r1/adaptations", params={"region": "IE", "mode": "nutrition"}).json()
+    assert first["status"] == "pending" and first["is_adapted"] is False
     body = client.get("/api/v1/recipes/r1/adaptations", params={"region": "IE", "mode": "nutrition"}).json()
     assert body["source"] == "live" and body["is_adapted"] is True
+
+
+def test_missing_row_without_a_scheduler_runs_the_engine_inline(monkeypatch):
+    monkeypatch.setattr(repo, "get_adaptation", fake(None))
+    monkeypatch.setattr(repo, "get_any_adaptation", fake_any(None))
+    monkeypatch.setitem(ar.MODES, "nutrition", (lambda *a: dict(ADAPTED, mode="nutrition", source="live"), False, {}))
+    row = ar.adaptation_row("r1", "nutrition", "IE")
+    assert row["source"] == "live" and row["is_adapted"] is True
 
 
 def test_bad_region_or_missing_region_is_422():

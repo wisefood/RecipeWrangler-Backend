@@ -44,6 +44,7 @@ _ROWS: tuple = (
     (r"^(?:egg,?\s+whites?,?\s+(?:dried|powdered)|(?:dried|powdered)\s+egg\s+whites?)$",
      {"tablespoon": 7.0}, "USDA Foundation 2026-10, FDC 323793"),
     # ---- fruit / veg counts -------------------------------------------------------------
+    (r"\bcorn\s+(?:sweetcorn\s+)?thins\b", {"slice": 6.0, "each": 6.0}, "convention"),
     (r"\blychees?\b", {"each": 10.0}, "convention"),
     (r"\bclementines?\b", {"each": 74.0}, "USDA"),
     (r"\btamarillos?\b", {"each": 80.0}, "convention"),
@@ -71,7 +72,8 @@ _ROWS: tuple = (
     (r"\bcauliflower\b", {"floret": 13.0, "each": 588.0}, "USDA"),
     (r"\bcorn husks?\b", {"each": 2.0}, "convention"),
     (r"\bcorn tacos?\b|\btaco shells?\b", {"each": 13.0}, "convention"),
-    (r"\b(?:sweet )?corn\b(?!.*(?:flour|meal|starch|flakes|tortilla|husk|taco))", {"ear": 102.0, "each": 102.0}, "USDA"),
+    (r"\b(?:corn|tortilla|nacho)\b.*\bchips?\b", {"chip": 3.0, "each": 3.0}, "USDA tortilla chip"),
+    (r"\b(?:sweet )?corn\b(?!.*(?:flour|meal|starch|flakes|tortilla|husk|taco|chip))", {"ear": 102.0, "each": 102.0}, "USDA"),
     (r"\bokra\b", {"pod": 11.9, "each": 11.9}, "USDA"),
     (r"\bgreen beans\b", {"each": 5.5, "bunch": 250.0, "handful": 60.0}, "USDA"),
     (r"\bspring onions?\b|\bscallions?\b|\bgreen onions?\b", {"each": 15.0, "stalk": 15.0, "spring": 15.0}, "USDA"),

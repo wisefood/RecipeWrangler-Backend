@@ -169,7 +169,7 @@ class TestAnnotationModel:
         props = recipes["mappings"]["properties"]["annotation_evidence"]
         assert props["type"] == "nested"
         for field in ("facet", "value", "method", "evidence_status",
-                      "confidence", "sources", "classification_version"):
+                      "confidence", "sources", "classification_version", "model"):
             assert field in props["properties"], f"missing provenance: {field}"
 
     def test_dish_types_removed_in_favour_of_course_types(self, recipes):

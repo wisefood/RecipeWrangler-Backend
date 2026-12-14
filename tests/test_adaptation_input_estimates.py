@@ -180,6 +180,11 @@ def test_candidate_resolution_uses_baseline_release_regardless_of_legacy_mode(es
     resolver.calculate.return_value = {"details": [{"catalogue_release": "release-1"}]}
     engine = Mock(return_value=resolver)
     monkeypatch.setattr(runtime, "engine", engine)
+    from recipe_wrangler.repositories import matching_store
+    from recipe_wrangler.services.adaptation import production_candidates
+    monkeypatch.setattr(matching_store, "cached_candidate_match", lambda *key: (False, None))
+    monkeypatch.setattr(matching_store, "store_candidate_match", lambda *args: None)
+    production_candidates._matched_profile.cache_clear()
     monkeypatch.setattr(service, "_fetch_candidate_profile", lambda *args: pytest.fail("Legacy matcher used"))
     monkeypatch.setenv("NUTRITION_MATCHER_MODE", "legacy")
     assert _candidate_profile(estimated[0], "chicken breast")["catalogue_release"] == "release-1"

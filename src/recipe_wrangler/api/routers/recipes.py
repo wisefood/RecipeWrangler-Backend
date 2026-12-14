@@ -73,6 +73,7 @@ from recipe_wrangler.repositories.neo4j_recipes import (
     replace_recipe_nutrition_claims,
     resolve_collection_source_id,
     resolve_recipe_ids_by_query,
+    set_recipe_cost,
     set_recipe_status,
     update_recipe_in_neo4j,
     fetch_recipe_allergens_by_ids,
@@ -2917,6 +2918,12 @@ async def recipe_create(
             logger.warning(
                 "could not persist nutrition claims for %s", recipe_id, exc_info=True
             )
+
+    if profile_result:
+        try:
+            set_recipe_cost(recipe_id, profile_result.get("pipeline_trace"))
+        except Exception:
+            logger.warning("could not persist cost category for %s", recipe_id, exc_info=True)
 
     # Commit: project into the catalog index, then annotate.
     #

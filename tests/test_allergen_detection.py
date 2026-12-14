@@ -50,7 +50,7 @@ def test_compound_sauces_and_pastes_trigger_their_hidden_allergens() -> None:
     }
     for ingredient, allergen in cases.items():
         evidence = detect_allergen_evidence_from_names([ingredient])
-        presence = 'contains' if ingredient in {'hazelnut praline', 'worcestershire sauce', 'worcester sauce'} else 'possible'
+        presence = 'contains'  # owner 28 Nov: compound/umbrella products are definite, not possible
         assert any(row['allergen'] == allergen and row['presence'] == presence for row in evidence), ingredient
 
 
@@ -69,7 +69,7 @@ def test_unpersisted_analysis_evidence_preserves_ingredient_pairing() -> None:
             "ingredient": "Caesar dressing",
             "ingredient_id": "",
             "declaration_id": "",
-            "presence": "possible",
+            "presence": "contains",
             "evidence_status": "inferred",
             "sources": ["keyword"],
             "foodon_ids": [],

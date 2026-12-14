@@ -174,7 +174,7 @@ def annotate(
     facets = {k: v for k, v in (facets or {}).items() if v}
 
     patch = dict(facets)
-    evidence = A.evidence_for(facets, method="model", confidence=confidence)
+    evidence = A.evidence_for(facets, method="model", confidence=confidence, model=A.DEFAULT_MODEL)
 
     # Food groups are derived from FoodOn ancestry, never guessed — a model-
     # assigned food group is indistinguishable from an ontology-backed one once

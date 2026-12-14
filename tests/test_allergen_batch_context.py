@@ -63,10 +63,10 @@ def test_empty_batch_never_writes():
     assert session.writes == [] and len(session.calls) == 1
 
 
-def test_possible_batch_evidence_has_no_unconditional_positive_edge():
+def test_contains_batch_evidence_writes_a_positive_edge():
     session = RecordingSession([{'element_id': 'a', 'name': 'dried apricots'}])
     assert batch._tag_by_keyword(driver_for(session), 'sulphites') == 1
-    assert session.writes == [{'element_id': 'a', 'name': 'dried apricots', 'hits': ['dried apricot'], 'presence': 'possible'}]
+    assert session.writes == [{'element_id': 'a', 'name': 'dried apricots', 'hits': ['dried apricot'], 'presence': 'contains'}]
     query = next(q for q, p in session.calls if 'MERGE (al:Allergen' in q)
     assert "FOREACH (_ IN CASE candidate.presence WHEN 'contains' THEN [1] ELSE [] END" in query
     assert 'ELSE candidate.presence END' in query

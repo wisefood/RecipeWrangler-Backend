@@ -38,6 +38,7 @@ def test_recipe_breaking_user_diet_is_not_offered():
 
 def test_mode_time_goes_through_adaptation_row_and_gets_a_reason():
     with patch("recipe_wrangler.repositories.recipe_adaptations.get_adaptation", return_value=None), \
+         patch("recipe_wrangler.repositories.recipe_adaptations.get_any_adaptation", return_value=None), \
          patch.object(time_live, "fetch_recipe_info_by_id", return_value=dict(RECIPE, instructions=["1. Chop."])):
         row = adaptation_row.adaptation_row("r1", "time", "IE")
     assert row["status"] == "no_suggestion" and "passive step" in row["reason"]

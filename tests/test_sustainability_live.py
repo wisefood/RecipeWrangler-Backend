@@ -115,8 +115,8 @@ def test_get_route_serves_the_stored_row_unless_restrictions_are_sent(monkeypatc
         'original': {'lines': ['200g pasta']}, 'swap': {'operation': 'SWAP_FOOD', 'candidate_label': 'mozzarella'}})
     seen = {}
     monkeypatch.setattr(live, 'adapt_active_recipe', lambda rid, region, allergens=(), diet=None: seen.update(a=list(allergens), d=diet) or {'status': 'adapted', 'source': 'live'})
-    assert router.stored_adaptation('r1', 'sustainability', 'IE', allergens=[], diet=None)['stored'] is True and not seen
-    assert router.stored_adaptation('r1', 'sustainability', 'IE', allergens=['milk'], diet='vegan')['source'] == 'live'
+    assert router.stored_adaptation('r1', 'sustainability', 'IE', allergens=[], diet=None, cost='any', time='any')['stored'] is True and not seen
+    assert router.stored_adaptation('r1', 'sustainability', 'IE', allergens=['milk'], diet='vegan', cost='any', time='any')['source'] == 'live'
     assert seen == {'a': ['milk'], 'd': 'vegan'}
 
 

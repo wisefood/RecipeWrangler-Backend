@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from fastapi import APIRouter, BackgroundTasks, HTTPException, Path, Query
+from fastapi import APIRouter, HTTPException, Path, Query
 
 from .schemas import (
     AdaptationResponse,
@@ -35,14 +35,13 @@ def stored_adaptation(
     diet: Literal["vegan", "vegetarian", "pescatarian"] | None = Query(None, description="User's diet; no swap may break it."),
     cost: Literal["any", "same", "cheaper"] = Query("any", description="Cost limit per serving: 'same' allows a swap up to EUR 0.10 dearer, 'cheaper' needs one at least EUR 0.05 cheaper. Similar recipes are filtered by cost category."),
     time: Literal["any", "same", "faster"] = Query("any", description="Cooking time: 'same' drops swaps that cook longer, 'faster' swaps dried pulses for tinned or lists quicker recipes."),
-    background_tasks: BackgroundTasks = None,
 ) -> dict:
     """The adaptation of a recipe for one mode and region, in the same shape for every mode: the stored row, or the home-region stored row
-    marked with that region when this region has none. A recipe with no stored row at all answers `pending` and runs the engine in the
-    background — poll again for the result. Restricted requests on a recomputing mode still run the engine; restricted nutrition checks
+    marked with that region when this region has none. A request the engine must answer waits up to ADAPT_LIVE_WAIT_S (default 8 s) for
+    it, then answers `pending` while the run goes on (live_jobs) — poll again for the result. Restricted nutrition checks
     the stored swap. With no usable swap, `alternatives` lists similar recipes that do better on the mode's goal under the same options."""
     from .adaptation_row import adaptation_row
-    row = adaptation_row(recipe_id, mode, region, allergens, diet, background=background_tasks.add_task if background_tasks else None,
+    row = adaptation_row(recipe_id, mode, region, allergens, diet, background=True,
                          cost=cost, time=time)
     if row is None:
         raise HTTPException(status_code=404, detail=f"No {mode} adaptation for recipe {recipe_id} in region {region}.")

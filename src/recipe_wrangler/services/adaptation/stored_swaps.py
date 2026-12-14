@@ -14,6 +14,7 @@ import os
 import re
 
 from recipe_wrangler.repositories import recipe_adaptations as repo
+from recipe_wrangler.utils.model_registry import from_env
 
 from . import combined_live as cl
 from . import nutrition_adaptation as na
@@ -24,7 +25,8 @@ from .combined import substitute
 logger = logging.getLogger(__name__)
 
 MAX_REVIEWS = 3  # swaps the LLM judges for one request before similar recipes answer
-MODEL = 'meta-llama/llama-3.3-70b-instruct'
+# OpenRouter id; through the model registry like every other model id, so a retired id is remapped instead of failing
+MODEL = from_env('ADAPT_SWAP_REVIEW_MODEL', default='meta-llama/llama-3.3-70b-instruct')
 TIMEOUT_S = 30  # a user is waiting
 PRECOOKED = re.compile(r'\b(tinned|canned|cooked)\b', re.I)  # the model's timing notes are wrong for these (owner, 10 Dec)
 

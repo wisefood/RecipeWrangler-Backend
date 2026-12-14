@@ -395,6 +395,15 @@ _MEASUREMENT_ONLY_SYSTEM_PROMPT = (
     "output a second entry named 'garlic powder' or 'onion' for these lines, and "
     "never give 'green onions' a cup measurement that actually belongs to the "
     "onion alternative.\n\n"
+    "Some lines use a food database description, with a category or head first and the rest "
+    "of the identity after commas. Write it as the ordinary food name and never stop at the "
+    "first comma: the words that say which food it is, its salt, fat or sweetness level, and "
+    "its canned, dried or frozen form belong in 'name', and a category word on its own is "
+    "never a name. 'flour, rye, whole' -> 'whole rye flour'; 'fish, tuna, canned in water' -> "
+    "'canned tuna in water'; 'cheese, ricotta, part skim milk' -> 'part skim ricotta cheese'; "
+    "'beans, kidney, canned' -> 'canned kidney beans'; 'margarine, regular, unsalted' -> "
+    "'unsalted margarine'. This does not apply to a preparation written after an ordinary "
+    "name: 'onion, finely chopped' -> name 'onion'.\n\n"
     "RULES FOR 'note':\n"
     "- Preserve every explicit source qualifier somewhere in the output: food form, "
     "colour, freshness, edible part, preparation and purpose. Keep identity terms "
@@ -1814,12 +1823,16 @@ def _assign_lines_to_entries(entries: List[dict], lines: List[str]) -> List[Opti
         return [lines[index] for index in aligned]
     name_token_sets = [set(re.findall(r"[a-z]+", e["name"].lower())) for e in entries]
     line_token_sets = [set(re.findall(r"[a-z]+", l.lower())) for l in lines]
+    # A salt or sugar entry must not pair on "no salt added"; other entries keep every word.
+    seasoning_token_sets = [set(re.findall(r"[a-z]+", _QUALIFIED_SALT_RE.sub(" ", l).lower())) for l in lines]
     assigned: List[Optional[str]] = [None] * len(entries)
     used_lines: set = set()
 
     pairs = []
     for ei, ntoks in enumerate(name_token_sets):
-        for li, ltoks in enumerate(line_token_sets):
+        name = entries[ei]["name"].lower()
+        seasoning = name.split()[-1:] in (["salt"], ["sugar"], ["sugars"]) and not _QUALIFIED_SALT_RE.search(name)
+        for li, ltoks in enumerate(seasoning_token_sets if seasoning else line_token_sets):
             overlap = len(ntoks & ltoks)
             if overlap > 0:
                 pairs.append((overlap, ei, li))
@@ -1869,13 +1882,254 @@ def restore_citrus_part(entry: dict, line: str) -> tuple[str, str] | None:
     return f"{fruit.group(1).lower()} {part}", f"{_format_quantity(qty * _CITRUS_PART_GRAMS[fruit.group(1).lower(), part])} g"
 
 
-_QUALIFIED_SALT_RE = re.compile(r"\b(?:low|reduced|no[- ]added)[- ]salt\b|\bsalt[- ]free\b|\bunsalted\b", re.IGNORECASE)
+# Salt or sugar words that describe another food ("tomato sauce, no salt added"), never a salt or sugar line.
+_QUALIFIED_SALT_RE = re.compile(
+    r"\b(?:low|reduced)[- ](?:salt|sugar)\b|\b(?:no|without)(?:[- ]added)?[- ](?:salt|sugar)(?:[- ]added)?\b"
+    r"|\b(?:salt|sugar)[- ]free\b|\bunsalted\b", re.IGNORECASE)
 
 
 def drop_phantom_seasoning(entries: List[dict], lines: List[str]) -> List[dict]:
     """Drop a salt entry when no source line asks for salt ("low salt stock" qualifies the stock, it is not salt)."""
     asks_for_salt = any(re.search(r"\bsalt\b", _QUALIFIED_SALT_RE.sub("", line), re.IGNORECASE) for line in lines)
     return [e for e in entries if asks_for_salt or str(e.get("name") or "").strip().casefold() not in {"salt", "sea salt", "table salt"}]
+
+
+# Salt and fat level change the composition record, and the parser sometimes drops them from the name.
+_NO_SALT_RE = re.compile(r"(?:^|,)\s*(?:without(?: added)? salt|no(?: added)? salt(?: added)?|salt[- ]free)\s*(?=,|$)|\bunsalted\b", re.IGNORECASE)
+_FAT_PERCENT_RE = re.compile(r"(?<![\d.])(\d+(?:\.\d+)?)\s*%\s*(?:milk\s*)?fat\b", re.IGNORECASE)
+
+
+def restore_stated_salt_and_fat(name: str, line: str) -> Optional[str]:
+    """Name with the salt level or fat percentage its own line states, or None when nothing is missing.
+
+    Fat words ("fat free", "low fat") are left out on purpose: the matcher rejects most such names.
+
+    Brackets and "or ..." alternatives are ignored, and the words must describe the named food:
+    either they follow it as a comma-separated description, or they come right before it.
+    """
+    text = re.split(r"\bor\b|\bpreferably\b", re.sub(r"\([^)]*\)", " ", line or ""), maxsplit=1, flags=re.IGNORECASE)[0]
+    folded = name.casefold()
+    words = folded.split()
+    if not words or words[-1] == "salt" or words[-1].rstrip("s") not in text.casefold():
+        return None
+    head = re.escape(words[0].rstrip("s"))
+
+    def describes(match: re.Match) -> bool:
+        before, after = text[:match.start()], text[match.end():]
+        follows_name = bool(re.search(r"\b" + head, before, re.IGNORECASE)) and (
+            match.group(0).startswith(",") or bool(re.search(r",\s*$", before)))
+        precedes_name = bool(re.match(r"\s*(?:[a-z]+\s+){0,2}?" + head, after, re.IGNORECASE))
+        return follows_name or precedes_name
+
+    added = []
+    salt = _NO_SALT_RE.search(text)
+    if salt and describes(salt) and not re.search(r"\bunsalted\b|salt[- ]free|\bsalt\b", folded):
+        added.append("unsalted")
+    if "fat" not in folded and "%" not in folded and "skim" not in folded:
+        percent = _FAT_PERCENT_RE.search(text)
+        if percent and describes(percent):
+            added.append(f"{percent[1]}%")  # "N% fat milk" matches whole milk
+    return " ".join([*added, name]) if added else None
+
+
+# "category, kind, form" lines from food databases, e.g. "1 pound sauce, fish": the model tends to keep only the
+# first word. Word lists follow USDA descriptions.
+_LEADING_AMOUNT_RE = re.compile(
+    r"^[\d½¼¾⅓⅔⅛⅜⅝⅞\s/.⁄-]*(?:(?:cups?|tablespoons?|tbsp|teaspoons?|tsp|ounces?|oz|fl\. oz|pounds?|lbs?|g|kg|ml|l|"
+    r"pints?|quarts?|gallons?|dash|pinch)\b\s*)?", re.IGNORECASE)
+# A second part that says how the food is used or prepared, not which food it is.
+_NOT_THE_KIND_RE = re.compile(
+    r"^(?:for|to|plus|at|if|as|about|such|or|per|each|of|with|without|in|from|extra|more|any|optional|preferably|"
+    r"divided|warm|cold|hot|soft|fluid|"
+    r"regular|\w{3,}ed|\w+ly)\b", re.IGNORECASE)
+
+
+# "Oil, salt, pepper" is a list of foods, so a kind is taken only when named here, or for the three heads below.
+_DATABASE_KINDS = {
+    "oil": {"olive", "canola", "corn", "sunflower", "safflower", "peanut", "sesame", "soybean", "coconut"},
+    "sauce": {"fish", "soy", "worcestershire"},
+    "cheese": {"parmesan", "cheddar", "mozzarella", "feta", "ricotta", "cottage", "swiss", "provolone",
+               "muenster", "gouda", "monterey", "goat", "blue", "cream"},
+    "milk": {"buttermilk"},
+    "syrups": {"corn", "maple", "malt", "sorghum", "sugar free"},
+    "beans": {"snap", "kidney", "navy", "pinto", "black", "white", "great northern", "baked"},
+    "lettuce": {"red leaf", "green leaf", "iceberg", "romaine"},
+    "cabbage": {"red", "savoy"},
+    "noodles": {"egg", "soba"},
+    "sugars": {"granulated", "brown", "powdered"},
+    "sugar": {"granulated", "brown", "powdered"},
+}
+_CATEGORY_ONLY_HEADS = {"nuts", "seeds", "spices"}  # the category word adds nothing to the kind
+
+
+# The kind sits in the third part, behind a group word: "peppers, sweet, red".
+_GROUPED_KINDS = {
+    ("beans", "snap"): {"green": "green beans", "yellow": "yellow beans"},
+    ("peppers", "sweet"): {color: f"{color} bell pepper" for color in ("green", "red", "yellow")},
+    ("squash", "summer"): {"zucchini": "zucchini"},
+    ("squash", "winter"): {kind: f"{kind} squash" for kind in ("butternut", "acorn", "spaghetti")},
+    ("wheat flour", "white"): {"all-purpose": "all-purpose flour"},
+}
+_RENAMED_KINDS = {("lettuce", "cos or romaine"): "romaine lettuce", ("wheat flour", "whole-grain"): "whole wheat flour"}
+
+
+def _database_kind(head: str, kind: str) -> Optional[str]:
+    if head in _CATEGORY_ONLY_HEADS:
+        kind = kind.split(" or ")[0]
+        usable = len(kind.split()) <= 3 and not re.search(r"\band\b|&", kind) and not _NOT_THE_KIND_RE.match(kind)
+        return kind if usable else None
+    if kind not in _DATABASE_KINDS.get(head, ()):
+        return None
+    if head in ("syrups", "sugars"):
+        head = head[:-1]
+    return kind if kind.endswith(head) else f"{kind} {head}"
+
+
+_REDUCED_PARTS = ("light", "reduced fat", "fat-free", "reduced calorie", "low calorie")
+_CREAM_KINDS = {"heavy whipping": "heavy whipping cream", "light whipping": "light whipping cream",
+                "light": "light cream", "half and half": "half and half"}
+
+
+def _cream_or_dressing(head: str, parts: List[str]) -> Optional[str]:
+    """Database lines whose kind replaces the head word, or sits in the third part."""
+    kind, rest = parts[1], parts[2:]
+    if head == "salad dressing":
+        # The kind alone: "mayonnaise salad dressing" matches a reduced-fat record.
+        full = kind if kind == "mayonnaise" or kind.endswith(" dressing") else None
+    elif kind == "fluid":
+        return _CREAM_KINDS.get(rest[0]) if rest else None
+    elif kind == "sour":
+        full = "sour cream"
+    elif kind == "whipped" and ("pressurized" in rest or "cream topping" in rest):
+        # A bare "cream, whipped" in a recipe is measured first, then whipped.
+        return "pressurized whipped cream"
+    else:
+        return None
+    reduced = next((part for part in rest if part in _REDUCED_PARTS), None)
+    return f"{reduced} {full}" if full and reduced else full
+
+
+# A whole comma part that decides which record is the food. Left out: "ground" ("ground beef" reads as a lean cut),
+# "dry" ("dry broth" finds nothing), "white" ("white salt") and fat words ("nonfat sour cream" finds nothing).
+_KEPT_BEFORE = {"hard", "vanilla"}
+_KEPT_AFTER = {"powder", "breast", "tenderloin"}
+
+
+def _with_deciding_words(name: str, parts: List[str]) -> str:
+    """Add the form, cut or type that a "food, ..., word" line states for the named food."""
+    words = name.split()
+    # parts[0] is the food or its group; a list ("salt, pepper, powder") never has the food there or second.
+    if not words or not any(words[-1].rstrip("s") in part for part in parts[:2]) or " or " in parts[0]:
+        return name
+    for part in parts[1:]:
+        if part not in _KEPT_BEFORE | _KEPT_AFTER or part in words:
+            continue
+        words = [*words, part] if part in _KEPT_AFTER else [part, *words]
+    return " ".join(words)
+
+
+# Whole comma parts that name a different food than the animal alone.
+_MEAT_PARTS = {part: part for part in (
+    "liver", "heart", "kidneys", "brain", "tongue", "tripe", "stomach", "gizzard", "giblets", "feet",
+    "neck", "back", "wing", "thigh", "drumstick")}
+_MEAT_PARTS.update({"separable fat": "fat", "backfat": "fat", "skin only": "skin", "skin from whole": "skin"})
+_FISH_KINDS = {"catfish", "salmon", "shark", "perch", "carp", "eel", "tuna", "cod", "trout", "haddock",
+               "halibut", "mackerel", "herring", "sardine", "tilapia", "pollock", "swordfish"}
+_DRINK_KINDS = {"tea": {"green": "green tea", "herb": "herbal tea", "hibiscus": "hibiscus tea"},
+                "wine": {kind: f"{kind} wine" for kind in ("rose", "light", "dessert")}}
+
+
+def _stated_part_or_type(name: str, parts: List[str]) -> Optional[str]:
+    """The part, species or type a "food, ..., part" line states when the parser kept only the food."""
+    head, rest = parts[0], parts[1:]
+    if head == name and head in ("tortillas", "crackers", "bread", "rolls", "bagels") and "whole wheat" in rest:
+        return f"whole wheat {name}"
+    if head in ("chicken", "turkey", "beef", "pork") and name == head:
+        part = next((_MEAT_PARTS[p] for p in rest if p in _MEAT_PARTS), None)
+        return f"{head} {part}" if part else None
+    if head == name == "bacon" and rest[:1] == ["turkey"]:
+        return "turkey bacon"
+    if head == "fat" and rest and name == rest[0]:
+        return f"{name} fat"
+    if head == "fish" and name == head and rest:
+        return "fish roe" if rest[0] == "roe" else rest[0] if rest[0] in _FISH_KINDS else None
+    if head == "milk" and name in ("milk", "whole milk") and rest[:1] == ["dry"] and len(rest) > 1:
+        return {"nonfat": "skim milk powder", "whole": "whole milk powder"}.get(rest[1])
+    if head == "milk" and name == "milk" and rest[:1] == ["nonfat"]:
+        return "skim milk"
+    if head == name == "sour cream" and rest[:1] in (["fat free"], ["imitation"]):
+        return f"{rest[0]} {name}"
+    if head == name == "yogurt" and rest[:1] == ["frozen"]:
+        return "frozen yogurt"
+    if head in ("beverages", "alcoholic beverage", "alcoholic beverages") and rest[:1] == [name] and len(rest) > 1:
+        return _DRINK_KINDS.get(name, {}).get(rest[1])
+    # Only where the leaves are another food than the plant's name; "basil leaves" is basil.
+    if name in ("sweet potato", "grape") and head == f"{name} leaves":
+        return head
+    if head == "babyfood" and not name.startswith("baby"):
+        return f"baby food {name}"
+    return None
+
+
+def restore_database_name(name: str, line: str) -> Optional[str]:
+    """Name with the kind or form a database-style line states, or None when nothing is missing."""
+    text = re.sub(r"\([^)]*\)", " ", line or "")
+    described = _LEADING_AMOUNT_RE.sub("", text, count=1)
+    parts = [part.strip().casefold() for part in described.split(",")]
+    spice = parts[0] == "spices"
+    if parts[0] == "leavening agents":
+        # The agent is the food; the model sometimes keeps only the group word.
+        if described != text and len(parts) == 2 and name.casefold().strip() == parts[0]:
+            return parts[1]
+        parts = parts[1:]
+    if len(parts) < 2:
+        return None
+    stated = _stated_part_or_type(name.casefold().strip(), parts)
+    if stated:
+        return stated
+    result = name.casefold().strip()
+    if spice and result == "dried spices":
+        result = "spices"
+    # A database description always states an amount; a bare "Nuts, raisins" is a list.
+    if described != text and result.rstrip("s") == parts[0].rstrip("s"):
+        if parts[0] in ("cream", "salad dressing"):
+            result = _cream_or_dressing(parts[0], parts) or result
+        else:
+            # "noodles, japanese, soba", "sweetener, syrup, agave": the group comes first, the kind after it.
+            grouped = parts[:2] in (["noodles", "japanese"], ["sweetener", "syrup"]) and len(parts) > 2
+            kind = parts[2] if grouped else parts[1]
+            if grouped and parts[0] == "sweetener":
+                result = f"{kind} syrup"
+            result = _database_kind(parts[0], kind) or result
+    # Only listed kinds, so these need no amount: a food list never reads "peppers, sweet, red".
+    if result.rstrip("s") == parts[0].rstrip("s"):
+        grouped_kinds = _GROUPED_KINDS.get(tuple(parts[:2]), {})
+        listed = (grouped_kinds.get(parts[2]) if len(parts) > 2 else None) or _RENAMED_KINDS.get(tuple(parts[:2]))
+        if listed is None and parts[0] in ("oil", "cheese", "beans", "lettuce", "cabbage", "sugar", "sugars"):
+            listed = _database_kind(parts[0], parts[1])
+        result = listed or result
+    words = result.split()
+    # Form words count only as a whole comma part, and only for the food named before them.
+    for position, part in enumerate(parts[1:], 1):
+        before = " ".join(parts[:position])
+        if not words or words[-1].rstrip("s") not in before or re.search(r"\bor\b", before):
+            continue
+        # "ground" is added to spices only: the matcher reads "ground beef" as a lean cut.
+        patted_dry = any(re.fullmatch(r"\w{3,}ed", earlier) for earlier in parts[1:position])  # "scrubbed, dried"
+        # On tree nuts "dried" is the ordinary kernel, and "dried pine nuts" matches pistachios.
+        plain_nut = parts[0] == "nuts" and not re.search(r"coconut|chestnut", before)
+        if ((part == "dried" and not patted_dry and not plain_nut) or (part == "ground" and spice)) and not re.search(r"\b(?:dried|dry|ground)\b", result):
+            result = f"{part} {result}"
+        elif part == "condensed" and result == "milk":
+            sweet = "sweetened " if "sweetened" in parts else ""
+            result = f"{sweet}condensed {result}"
+        elif part == "meatless" and result == "bacon":
+            result = f"vegetarian {result}"  # the matcher reads "meatless bacon" as bacon
+        elif part == "active dry" and result == "yeast":
+            result = "active dry yeast"
+    if described != text:  # only lines that state an amount
+        result = _with_deciding_words(result, parts)
+    return result if result != name.casefold().strip() else None
 
 
 def prepare_entries_for_weights(
@@ -1950,6 +2204,12 @@ def prepare_entries_for_weights(
             current["name"], current["measurement"] = citrus
         if not current["measurement"].strip() and _DISCRETIONARY_NOTE_RE.search(current.get("note") or ""):
             current["measurement"] = "optional"
+        described = restore_database_name(current["name"], line or "")
+        if described is not None:
+            current["name"] = described
+        qualified = restore_stated_salt_and_fat(current["name"], line or "")
+        if qualified is not None:
+            current["name"] = qualified
         names.append(current["name"])
         measurements.append(current["measurement"])
         originals.append(line or " ".join(filter(None, [entry.get("display"), entry["name"], entry.get("note")])))
@@ -2093,6 +2353,16 @@ def _unsum_alternatives(measurement: str, line: str) -> Optional[str]:
     return _format_quantity(first) + current.group(2)
 
 
+# Only a unit word spaced from the leading number is read; glued units ("800g") are not reliable.
+_SPACED_VOLUME_UNIT_RE = re.compile(
+    r"\s+((?:cup|pint|quart|gallon|tablespoon|teaspoon|pound|ounce|lb)s?|tbsp|tsp|oz)\b", re.IGNORECASE)
+
+
+def _volume_unit_key(text: str) -> str:
+    key = text.strip().casefold().rstrip("s.")
+    return {"tablespoon": "tbsp", "teaspoon": "tsp", "pound": "lb", "ounce": "oz"}.get(key, key)
+
+
 def _apply_deterministic_overrides(entries: List[dict], lines: List[str]) -> None:
     """Ground quantities/units in assigned source lines; preserve ambiguous cases."""
     _preserve_merged_source_purposes(entries, lines)
@@ -2158,6 +2428,14 @@ def _apply_deterministic_overrides(entries: List[dict], lines: List[str]) -> Non
             # overwrite with the un-converted deterministic value.
             continue
         new_num = _format_quantity(det_value)
+        # The source number only means something with the source unit: "1/2 pint" read as "1 cup" is not "0.5 cup".
+        _, number_end = _leading_quantity_value_and_end(line)
+        unit = _SPACED_VOLUME_UNIT_RE.match(line, number_end) if number_end else None
+        if unit and _volume_unit_key(unit[1]) != _volume_unit_key(measurement[m.end():]):
+            entry["measurement"] = f"{new_num} {unit[1]}"
+            if entry.get("display"):
+                entry["display"] = entry["measurement"]
+            continue
         entry["measurement"] = new_num + measurement[m.end():]
         if entry.get("display"):
             disp_value, disp_end = _leading_quantity_value_and_end(entry["display"])

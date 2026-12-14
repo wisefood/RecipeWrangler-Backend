@@ -43,3 +43,10 @@ def test_prompt_distinguishes_primary_units_and_preparation_from_identity():
     assert "'2 eggs (serve with 1 cup milk)' stays measurement '2.0'" in prompt
     assert "name 'nutmeg', measurement '0.5 teaspoon', note 'freshly grated'" in prompt
     assert "food-identity terms such as 'ground beef'" in prompt
+
+
+def test_prompt_keeps_food_identity_in_database_style_descriptions():
+    prompt = parser._MEASUREMENT_ONLY_SYSTEM_PROMPT
+    assert "never stop at the first comma" in prompt
+    assert "'fish, tuna, canned in water' -> 'canned tuna in water'" in prompt
+    assert "'onion, finely chopped' -> name 'onion'" in prompt

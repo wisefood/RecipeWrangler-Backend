@@ -73,6 +73,11 @@ FILES = [
         "jsonl",
     ),
     (
+        "foodon_synonyms",
+        REPO_ROOT / "data/nutrition/matching/vocabularies/foodon_synonyms.json",
+        "json",
+    ),
+    (
         "healthyfoods_nutrition",
         REPO_ROOT / "data/recipes/healthyfoods/HealthyFood_recipes_nutrition.json",
         "json",

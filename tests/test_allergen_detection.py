@@ -209,3 +209,69 @@ def test_known_failure_lines_are_detected(line: str, allergens: set[str]) -> Non
 ])
 def test_known_failure_rules_do_not_overmatch(line: str, allergen: str) -> None:
     assert allergen not in detect_allergens_from_names([line])
+
+
+def test_helloFresh_gaps_hard_italian_cheese_dukkah_burger_sauce_jus_paste() -> None:
+    def got(name):
+        return {r["allergen"]: r["presence"] for r in detect_allergen_evidence_from_names([name])}
+
+    assert got("40 g Grated Hard Italian Style Cheese")["egg"] == "contains"
+    assert got("Grana Padano")["egg"] == "contains"
+    dukkah = got("2 Dukkah Mix")
+    assert dukkah["tree_nut"] == dukkah["sesame"] == "contains" and dukkah["peanut"] == "possible"
+    assert got("45 g Burger Sauce")["mustard"] == "contains"
+    assert got("22 g Red Wine Jus Paste")["celery"] == "contains"
+
+
+def test_mayonnaise_balsamic_crispy_onions_gaps() -> None:
+    def got(name):
+        return {r["allergen"]: r["presence"] for r in detect_allergen_evidence_from_names([name])}
+
+    assert got("2 tbsp Mayonnaise")["mustard"] == "contains"
+    assert got("Balsamic Glaze")["sulphites"] == "contains"
+    crispy = got("Crispy Onions")
+    assert crispy["gluten"] == crispy["wheat"] == "contains"
+
+
+def test_sauce_and_bread_gaps_from_hellofresh_second_pass() -> None:
+    def got(name):
+        return {r["allergen"]: r["presence"] for r in detect_allergen_evidence_from_names([name])}
+
+    assert got("Ciabatta")["wheat"] == "contains"
+    assert got("Greek Style Flatbreads")["gluten"] == "contains"
+    assert got("Worcester Sauce")["gluten"] == "contains"
+    assert got("Teriyaki Sauce")["soy"] == "contains"
+    assert got("Ketjap Manis")["soy"] == "contains"
+
+
+def test_third_pass_fish_bakery_hoisin_granola_gaps() -> None:
+    def got(name):
+        return {r["allergen"]: r["presence"] for r in detect_allergen_evidence_from_names([name])}
+
+    assert got("Basa Fillets")["fish"] == "contains"
+    naan = got("Plain Naans")
+    assert naan["wheat"] == naan["gluten"] == naan["milk"] == "contains"
+    brioche = got("Brioche Bun")
+    assert brioche["egg"] == brioche["milk"] == brioche["wheat"] == "contains"
+    assert got("Seeded Roll")["gluten"] == "contains"
+    assert got("Vegetable Gyozas")["wheat"] == "contains"
+    assert got("Hoisin Sauce")["soy"] == "contains"
+    assert got("Granola")["gluten"] == "contains"
+
+
+def test_fourth_pass_plain_products_and_uk_sausages() -> None:
+    def got(name):
+        return {r["allergen"]: r["presence"] for r in detect_allergen_evidence_from_names([name])}
+
+    assert got("Pappardelle")["gluten"] == "contains"
+    pancakes = got("Pancakes")
+    assert pancakes["egg"] == pancakes["milk"] == pancakes["wheat"] == "contains"
+    assert got("Vegetable Spring Rolls")["wheat"] == "contains"
+    assert got("Caramel Panna Cotta")["milk"] == "contains"
+    ranch = got("Ranch Dressing")
+    assert ranch["egg"] == ranch["milk"] == "contains"
+    assert got("Gochujang Paste")["soy"] == "contains"
+    assert got("Bulgogi Sauce")["soy"] == "contains"
+    assert got("White Chocolate Chips")["soy"] == "contains"
+    sausage = got("British Cumberland Sausages")
+    assert sausage["sulphites"] == sausage["wheat"] == sausage["gluten"] == "contains"

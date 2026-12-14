@@ -2115,7 +2115,9 @@ def restore_database_name(name: str, line: str) -> Optional[str]:
         if not words or words[-1].rstrip("s") not in before or re.search(r"\bor\b", before):
             continue
         # "ground" is added to spices only: the matcher reads "ground beef" as a lean cut.
-        patted_dry = any(re.fullmatch(r"\w{3,}ed", earlier) for earlier in parts[1:position])  # "scrubbed, dried"
+        # "scrubbed, dried", "skin removed, dried", "rinsed and drained, dried", "1 inch thick, dried": dried after a preparation is
+        # patting dry. Kinds ("coconut meat", "sesame seeds, whole") may stand between the food and its dried form.
+        patted_dry = any(re.search(r"\b\w{3,}ed\b|\d|\b(?:and|in)\b", earlier) for earlier in parts[1:position])
         # On tree nuts "dried" is the ordinary kernel, and "dried pine nuts" matches pistachios.
         plain_nut = parts[0] == "nuts" and not re.search(r"coconut|chestnut", before)
         if ((part == "dried" and not patted_dry and not plain_nut) or (part == "ground" and spice)) and not re.search(r"\b(?:dried|dry|ground)\b", result):

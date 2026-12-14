@@ -93,6 +93,9 @@ def main() -> None:
                 rid = ids[0]
                 seen.add(rid)
                 raw_lines = [str(line) for line in record.get("ingredients") or []]
+                if not raw_lines:  # a raw record without lines must never wipe the recipe's originals
+                    report.setdefault("skipped_empty", []).append({"source": source, "recipe_id": rid})
+                    continue
                 rows = list(session.run(READ, rid=rid))
                 originals = [r["text"] for r in rows if r["pos"] is not None]
                 if not misaligned(originals, raw_lines):

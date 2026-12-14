@@ -67,6 +67,9 @@ AMBIGUOUS = re.compile(r'\bor\b|\balternatively\b|\bwith\b(?!\s+(?:skin|bones?)\
                        r'\band\b(?!\s+(?:rinsed|drained|chopped|diced|sliced|skin|bones?|fat)\b)', re.I)
 
 
+LOW_FAT_PERCENT_FOODS = re.compile(r'\b(?:milk|yogh?o?urt|kefir|quark|cottage cheese|fromage frais|skyr)\b', re.I)
+
+
 def stated_fat_level(name: str, original: str) -> str | None:
     """Fat level stated on the first branch of an "X or Y" line, read from the text.
 
@@ -87,7 +90,9 @@ def stated_fat_level(name: str, original: str) -> str | None:
         return 'reduced'
     if re.search(r'\blow[- ]fat\b', text, re.I):
         return 'low'
-    if re.search(r'\b\d+(?:\.\d+)?\s*%(?!\s*fat)', text):
+    # "2% milk", "0.5% yoghurt": a small percentage on a dairy food is its fat level. "70% cocoa", "100% whole wheat"
+    # and "35% cream" are not low fat.
+    if re.search(r'(?<![\d.])[0-2](?:\.\d+)?\s*%(?!\s*fat)', text) and LOW_FAT_PERCENT_FOODS.search(text):
         return 'low'
     if re.search(r'\b(?:light|lite)\b', text, re.I) and LIGHT_MEANS_FAT.search(text):
         return 'reduced'

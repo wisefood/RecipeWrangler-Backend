@@ -18,9 +18,12 @@ NONE = dict(ADAPTED, status="no_suggestion", is_adapted=False, reason_code="no_l
 
 
 @pytest.fixture(autouse=True)
-def clean_background_runs(monkeypatch):
+def clean_live_runs(monkeypatch):
+    from recipe_wrangler.services.adaptation import live_jobs
     monkeypatch.setattr("recipe_wrangler.services.adaptation.fallback.recipe_doc", lambda _: None)
-    monkeypatch.setattr(ar, "_background_runs", {})
+    live_jobs.reset()
+    yield
+    live_jobs.reset()
 
 
 def fake(row):
@@ -56,12 +59,26 @@ def test_missing_region_answers_from_the_home_region_row_marked_with_it(monkeypa
     assert body["is_adapted"] is True and body["adapted"]["title"] == "Chicken stew"
 
 
-def test_missing_row_returns_pending_then_the_poll_serves_the_engine_result(monkeypatch):
+def test_missing_row_runs_the_engine_and_a_fast_run_answers_at_once(monkeypatch):
     monkeypatch.setattr(repo, "get_adaptation", fake(None))
     monkeypatch.setattr(repo, "get_any_adaptation", fake_any(None))
     monkeypatch.setitem(ar.MODES, "nutrition", (lambda *a: dict(ADAPTED, mode="nutrition", source="live"), False, {}))
-    first = client.get("/api/v1/recipes/r1/adaptations", params={"region": "IE", "mode": "nutrition"}).json()
-    assert first["status"] == "pending" and first["is_adapted"] is False
+    body = client.get("/api/v1/recipes/r1/adaptations", params={"region": "IE", "mode": "nutrition"}).json()
+    assert body["source"] == "live" and body["is_adapted"] is True  # within ADAPT_LIVE_WAIT_S, so no pending round trip
+
+
+def test_missing_row_with_a_slow_engine_answers_pending_with_retry_after(monkeypatch):
+    import threading
+    monkeypatch.setenv("ADAPT_LIVE_WAIT_S", "0.1")
+    gate = threading.Event()
+    monkeypatch.setattr(repo, "get_adaptation", fake(None))
+    monkeypatch.setattr(repo, "get_any_adaptation", fake_any(None))
+    monkeypatch.setitem(ar.MODES, "nutrition", (lambda *a: gate.wait(5) and dict(ADAPTED, mode="nutrition", source="live"), False, {}))
+    try:
+        first = client.get("/api/v1/recipes/r1/adaptations", params={"region": "IE", "mode": "nutrition"}).json()
+        assert first["status"] == "pending" and first["retry_after_seconds"] > 0
+    finally:
+        gate.set()
     body = client.get("/api/v1/recipes/r1/adaptations", params={"region": "IE", "mode": "nutrition"}).json()
     assert body["source"] == "live" and body["is_adapted"] is True
 

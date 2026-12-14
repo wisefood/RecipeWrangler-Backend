@@ -780,8 +780,10 @@ class BudgetExceeded(RuntimeError):
 class CappedOpenRouter:
     """Hosted OpenRouter only (never a local model), every attempt reserved in a durable ledger before dispatch, no retries."""
 
-    def __init__(self, ledger_path, cap_usd, max_attempts, *, model='meta-llama/llama-3.3-70b-instruct',
+    def __init__(self, ledger_path, cap_usd, max_attempts, *, model=None,
                  prompt_usd_per_m='0.20', completion_usd_per_m='0.60', client_factory=None):
+        from recipe_wrangler.utils.model_registry import from_env, resolve
+        model = resolve(model) if model else from_env('ADAPT_SWAP_REVIEW_MODEL', default='meta-llama/llama-3.3-70b-instruct')
         self.path, self.cap, self.max_attempts, self.model = Path(ledger_path), Decimal(str(cap_usd)), max_attempts, model
         self.rate_in, self.rate_out, self.case = Decimal(prompt_usd_per_m), Decimal(completion_usd_per_m), None
         self.client_factory = client_factory

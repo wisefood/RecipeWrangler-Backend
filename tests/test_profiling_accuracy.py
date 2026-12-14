@@ -170,7 +170,7 @@ class SustainabilityMatchTests(unittest.TestCase):
         self.assertLess(stock, beef)
 
     def test_composite_and_unknown_names_are_unscored(self):
-        for name in ("pizza dough", "zzzz unknown thing"):
+        for name in ("potica dough", "zzzz unknown thing"):
             cf, _, conf = sc.best_sustainability_match(name)
             self.assertIsNone(cf)
             self.assertEqual(conf, "none")

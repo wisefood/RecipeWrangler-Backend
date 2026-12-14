@@ -321,15 +321,10 @@ def test_removing_an_old_amount_from_a_step_is_an_explained_edit():
     assert L.unexplained_edits('Sprinkle over 20ml of olive oil.', 'Sprinkle over the lovely olive oil.', allowed)
 
 
-def test_half_wholemeal_flour_keeps_the_total_amount():
-    flour = {'operation': 'SWAP_FOOD', 'category': 'half_wholemeal_flour', 'position': 0, 'source_line': '850g plain flour', 'matched_label': 'Flour, wheat, white, plain',
-             'candidate_label': 'Flour, wheat, wholemeal', 'weight_before_g': 850.0, 'weight_after_g': 425.0}
-    out = L.candidate_lines({'changes': [flour]}, [{'position': 0, 'text': '850g plain flour', 'weight_g': 850.0}])
-    assert not out[0]['scaled']  # so the validator keeps the original 850 g
-    assert L.display_line('850g plain flour', '850g half white, half wholemeal flour', out[0]['suggested_new'], True, 'Flour, wheat, wholemeal', 'Flour, wheat, white, plain', False) == '850g half white, half wholemeal flour'
-    assert L.display_line('50 g Flour, wheat, white, plain, soft', 'x', out[0]['suggested_new'], True, 'Flour, wheat, wholemeal', 'Flour, wheat, white, plain, soft', False).startswith('50 g ')
+def test_flour_is_replaced_whole_with_wholemeal_not_half():
     from recipe_wrangler.services.adaptation import nutrition_adaptation as sg
-    assert 'keeping the total amount' in sg.describe_change(flour)
+    rules = {r['name']: r for r in sg.swap_rules.RULES}
+    assert rules['wholemeal_flour']['mass_factor'] == 1.0 and 'half_wholemeal_flour' not in rules and not sg.PARTIAL_SWAPS
 
 
 def test_mixed_fractions_are_one_quantity():
@@ -363,7 +358,7 @@ def test_half_and_half_flour_may_show_the_two_halves():
     assert L.half_quantities({('850', 'g')}) == {('425', 'g')} and L.half_quantities({('5', 'g')}) == {('2.5', 'g')}
     assert L.half_amount('50 g ') == '25 g ' and L.half_amount('5 g ') == '2.5 g '
     line = L.display_line('50 g Flour, wheat, white, plain, soft', 'x', 'use half', True, 'Flour, wheat, wholemeal', 'Flour, wheat, white, plain, soft', False, True)
-    assert line == '25 g Flour, wheat, white, plain, soft and 25 g Flour, wheat, wholemeal'
+    assert line == '25 g Flour, wheat, white, plain, soft\n25 g Flour, wheat, wholemeal'
 
 
 def test_terse_use_lines_keep_the_original_count():
@@ -491,3 +486,15 @@ def test_a_rewrite_must_keep_per_person_on_the_amount():
     changed = L.candidate_lines(SWAP, LINES)
     changed[0]['old'] = '450g lamb shoulder per person'
     assert any('per person' in p for p in L.validate_rewrite(L.RewriteOut.model_validate(ok), 'Lamb rogan josh', STEPS, SWAP, changed))
+
+
+def test_client_settles_a_received_attempt_to_its_reported_usage(tmp_path, monkeypatch):
+    monkeypatch.setenv('ADAPT_LLM_SOURCE', 'openrouter'); monkeypatch.setenv('OPENROUTER_API_KEY', 'test-key')
+    c, fake = client(tmp_path, cap='0.004', attempts=10)
+    create = fake.create
+    fake.chat.completions.create = lambda **kw: setattr(r := create(**kw), 'usage', SimpleNamespace(prompt_tokens=1000, completion_tokens=100)) or r
+    msg = [{'role': 'user', 'content': 'hello'}]
+    for _ in range(5):  # unsettled, each would reserve about $0.0018 and the cap of $0.004 would stop the third call
+        c(msg, 'ChoiceOut', 3000)
+    ledger = json.loads((tmp_path / 'ledger.json').read_text())
+    assert len(ledger['attempts']) == 5 and ledger['attempts'][0]['reserved_usd'] == '0.00026'

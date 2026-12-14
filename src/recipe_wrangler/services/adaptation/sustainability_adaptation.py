@@ -19,6 +19,27 @@ LOWER_RATIO = 0.7         # search targets: factor <= 70% of the source's
 MIN_SCORED_SHARE = 0.95   # >= 95% of the recipe mass must have a factor
 PLANT_PROTEIN = True    # owner, 17 Nov: half of a chicken/turkey/meat line replaced by the same weight of cooked lentils, in stewed or curried dishes only
 PULSE_DISH = re.compile(r'stew|soup|curry|chilli|chili|casserole|hotpot|tagine|goulash|risotto|pilaf|dahl|bolognese|ragu|rogan|jalfrezi|korma|tikka|biryani|bake|pie\b|cottage|shepherd|broth|pottage|paprikash|ragout|sauce', re.I)
+# 8 Dec: half lentils needs meat cut small and cooked in the dish, not a whole, bone-in, sliced or stir-fried piece
+NOT_A_PULSE_DISH = re.compile(r'stir[- ]?fr(y|ied)|\bwraps?\b|stuffed pepper|baked potato', re.I)
+WHOLE_PIECE = re.compile(r'\bthighs?\b|\bfor roasting\b|\bgrilled and sliced\b', re.I)
+STEWED_DISH = re.compile(r'stew|soup|curry|casserole|hotpot|tagine|goulash|risotto|pilaf|dahl|bolognese|ragu|rogan|jalfrezi|korma|tikka|biryani|pie\b|cottage|shepherd|broth|pottage|paprikash|ragout', re.I)
+CUT_SMALL = re.compile(r'\b(diced?|cubed?|cubes|chunks?|mince[d]?|bite[- ]sized)\b', re.I)
+
+
+YOGURT = re.compile(r'yogh?o?urt', re.I)
+
+
+def loses_yogurt(label, line, target):
+    """'strawberry yoghurt' reads as a fruit by role; the yogurt is what the recipe needs."""
+    return bool(YOGURT.search(f'{label} {line}')) and not YOGURT.search(target)
+
+
+def lentils_fit(title, line, label, steps):
+    if not PULSE_DISH.search(title) or NOT_A_PULSE_DISH.search(title) or WHOLE_PIECE.search(line):
+        return False
+    return bool(STEWED_DISH.search(title) or CUT_SMALL.search(f'{line} {label} {steps}'))  # 'sauce', 'bake' or 'chilli' alone is not enough
+
+
 PULSE = re.compile(r'\blentils?\b.*\b(boiled|cooked|stewed)\b|\b(boiled|cooked|stewed)\b.*\blentils?\b', re.I)
 SKIP_SOURCE_ROLES = ('ready_dish', 'beverage', 'baby_food', 'stock')
 LOW_IMPACT_PLANT = ('vegetable', 'allium', 'fruit', 'potato_root', 'herb_spice', 'legume', 'nut_seed')  # never swapped for climate
@@ -137,10 +158,22 @@ def _pool(records, region, label_factor):
     return out
 
 
-def adapt(case, snapshot, recipe, records, item_factor, label_factor, use_table=True, use_search=True, pool=None, allergens=(), diet=None):
+def distinct(cands):
+    """The first candidate per ingredient and food word."""
+    seen, uniq = set(), []
+    for c in cands:
+        k = (c['position'], (re.findall(r'[a-z]+', c['to_label'].lower()) or [''])[0])
+        if k not in seen:
+            seen.add(k); uniq.append(c)
+    return uniq
+
+
+def adapt(case, snapshot, recipe, records, item_factor, label_factor, use_table=True, use_search=True, pool=None, allergens=(), diet=None, price_ok=None, keep_all=False):
     """One recipe. item_factor(name, weight_g, label, candidate_id) returns (kg CO2e/kg, source) or (None, None); label_factor(label, candidate_id) returns kg CO2e/kg or None.
     Only the primary source ('agribalyse') may be the swapped food; fallback factors (CONCITO, role averages) just complete the total.
-    allergens/diet: the user's own restrictions; a target that hits them is rejected whether or not the recipe already has the food."""
+    allergens/diet: the user's own restrictions; a target that hits them is rejected whether or not the recipe already has the food.
+    price_ok(changes): the user's price limit; a target over it is rejected, so the next one in line is tried.
+    keep_all: every target that passes, not the first per rule and not the top 8, so a later user filter still has the next one in line."""
     region, serves = case['region'], snapshot.serves or 1
     out = dict(recipe_id=case['recipe_id'], title=case['title'], region=region, serves=serves)
     items = []
@@ -174,8 +207,14 @@ def adapt(case, snapshot, recipe, records, item_factor, label_factor, use_table=
             why.append('below_co2_floor')
         if not partial:
             why += [p for p in role_problems(label, r['label'], lenient=True) + local_problems(label, r['label'], solid_fat) if p not in allow]
+        if loses_yogurt(label, item.original_text or item.name or '', r['label']):
+            why.append('yogurt_stays_yogurt')
         if restriction_problems([{'operation': 'SWAP_FOOD', 'candidate_label': r['label'], 'matched_label': label}], texts, allergens, diet):
             why.append('allergen_or_diet')
+        if not why and price_ok is not None and not price_ok([{'position': item.position, 'source_line': item.original_text or item.name,
+                                                              'candidate_label': r['label'], 'half_lentils': partial,
+                                                              'weight_after_g': round(w * 0.5 if partial else new_w, 1)}]):
+            why.append('over_the_price_limit')
         if why:
             for k in why:
                 rejected[k] = rejected.get(k, 0) + 1
@@ -184,9 +223,9 @@ def adapt(case, snapshot, recipe, records, item_factor, label_factor, use_table=
             return False
         cands.append(dict(position=item.position, source_line=item.original_text or item.name, from_label=label, to_label=r['label'], route=route,
                           reason=reason, indicative=route.removeprefix('table:') in rules.INDICATIVE, edible_fraction=edible if edible != 1.0 else None, to_dataset=r.get('dataset'), weight_before_g=round(w, 1), weight_after_g=round(w * 0.5 if partial else new_w, 1), partial=partial,
-                          from_cf=cf, to_cf=r['cf'], saved_per_serving=round(saved / serves, 4), saved_share=round(saved / total, 3),
+                          from_cf=cf, to_cf=r['cf'], candidate_id=r.get('candidate_id'), to_values=r.get('v'), saved_per_serving=round(saved / serves, 4), saved_share=round(saved / total, 3),
                           changes_dish_identity=bool(re.search(r'\b' + re.escape((re.findall(r'[a-z]{3,}', label.lower()) or ['~'])[0]), title.lower()))))
-        return True
+        return not keep_all  # True ends the caller's search
 
     for item, w, cf, src in items:
         if cf is None or w <= 0 or w / 1000 * cf < HOTSPOT_SHARE * total:
@@ -253,7 +292,7 @@ def adapt(case, snapshot, recipe, records, item_factor, label_factor, use_table=
                         break
         if bone:
             continue
-        if PLANT_PROTEIN and PULSE_DISH.search(title) and role_of(label) in ('poultry', 'red_meat') and not PROCESSED_MEAT.search(label + ' ' + line) and not OFFAL.search(label):
+        if PLANT_PROTEIN and lentils_fit(title, line, label, instructions_text(recipe)) and role_of(label) in ('poultry', 'red_meat') and not PROCESSED_MEAT.search(label + ' ' + line) and not OFFAL.search(label):
             tier = regional_first([r for r in pool if PULSE.search(r['label'])], region, dataset)[0]
             for r in sorted(tier, key=lambda r: (r['cf'], r['label']))[:3]:
                 if judge(item, w, ref_cf, label, r, 0.5, 'table:half_meat_half_lentils', 'half of the meat replaced by the same weight of cooked lentils', partial=True):
@@ -274,12 +313,8 @@ def adapt(case, snapshot, recipe, records, item_factor, label_factor, use_table=
                         if judge(item, w, ref_cf, label, r, 1.0, 'search:related_food', 'a related food with a clearly lower footprint'):
                             break
     cands.sort(key=lambda c: -c['saved_per_serving'])
-    seen, uniq = set(), []
-    for c in cands:
-        k = (c['position'], (re.findall(r'[a-z]+', c['to_label'].lower()) or [''])[0])
-        if k not in seen:
-            seen.add(k); uniq.append(c)
-    out.update(hotspots=hotspots, rejected=rejected, rejected_examples=rej_examples, candidates=uniq[:8])
+    uniq = cands if keep_all else distinct(cands)
+    out.update(hotspots=hotspots, rejected=rejected, rejected_examples=rej_examples, candidates=uniq if keep_all else uniq[:8])
     if not uniq:
         out['why_no_suggestion'] = why_no_suggestion(hotspots, rejected)
     return dict(out, status='adapted' if uniq else 'no_candidate')

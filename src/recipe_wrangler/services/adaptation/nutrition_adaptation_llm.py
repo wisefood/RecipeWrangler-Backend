@@ -228,8 +228,8 @@ def display_line(old: str, model_new: str, suggested_new: str, swap: bool, candi
     database name and only the amount or food changes; a cookbook line gets the model's wording, cleaned."""
     if database_style(old, matched_label):
         prefix = QTY_PREFIX.match(old).group(1)
-        if partial and swap and candidate_label and matched_label:  # database-style half-and-half: both halves, each with its own database name
-            return f'{half_amount(prefix)}{matched_label} and {half_amount(prefix)}{candidate_label}'
+        if partial and swap and candidate_label and matched_label:  # database-style half-and-half: both halves, each with its own database name, one per line
+            return f'{half_amount(prefix)}{matched_label}\n{half_amount(prefix)}{candidate_label}'
         if scaled and AMOUNT_TEXT.match(suggested_new):  # low-sodium salt at 75%: the new amount, not the old one
             prefix = AMOUNT_TEXT.match(suggested_new).group(0).strip() + ' '
         line = prefix + candidate_label if swap and candidate_label else suggested_new
@@ -344,6 +344,15 @@ def fallback_title(title: str, swaps: list[tuple[str, str]]) -> str:
     for old, new in swaps:
         title = re.sub(rf'\b{old}\b', lambda m: new.capitalize() if m.group(0)[0].isupper() else new, title, flags=re.I)
     return title
+
+
+def retitle(title: str, changes: list[dict]) -> str:
+    """The dish name after its meat or fish is swapped ('Lamb curry' -> 'Chicken curry'), from code. A part swap keeps the name."""
+    mince = re.compile(r'\bminced?\b', re.I)  # 'minced beef' is beef: the food is the other word
+    whole = [dict(c, source_line=mince.sub(' ', c.get('source_line') or ''), matched_label=mince.sub(' ', c['matched_label']))
+             for c in changes if c and c.get('matched_label') and not c.get('half_lentils')]
+    new = fallback_title(title, swap_words({'changes': whole}))
+    return re.sub(r'\b(sardine|prawn)s(?= (?!and\b|with\b|in\b|on\b|from\b)\w)', r'\1', new, flags=re.I)  # 'Sardine pasta bake'
 
 
 def choice_messages(title, lines, steps, pack):
@@ -806,6 +815,9 @@ class CappedOpenRouter:
                                                           response_format={'type': 'json_object'}, extra_body={'reasoning': {'enabled': False}})
             usage = getattr(response, 'usage', None)
             entry.update(status='received', usage=usage.model_dump() if hasattr(usage, 'model_dump') else None, finish=response.choices[0].finish_reason)
+            tokens = (getattr(usage, 'prompt_tokens', None), getattr(usage, 'completion_tokens', None))
+            if all(isinstance(t, int) for t in tokens):  # settle the worst-case reservation to the reported usage, so the cap bounds real spend
+                entry['reserved_usd'] = str((Decimal(tokens[0]) * self.rate_in + Decimal(tokens[1]) * self.rate_out) / Decimal(1_000_000))
             if response.choices[0].finish_reason != 'stop':
                 raise ValueError('incomplete_response')
             return response.choices[0].message.content or ''

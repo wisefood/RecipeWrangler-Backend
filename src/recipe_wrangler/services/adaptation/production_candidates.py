@@ -1,6 +1,7 @@
 """Reuse production graph candidates; resolve only exact released compositions."""
 
 from collections.abc import Callable, Iterator
+from functools import lru_cache
 
 from .models import ComparisonComposition, ComparisonSnapshot, RawPartEdit
 from .comparison_store import ComparisonLoadError
@@ -53,11 +54,32 @@ def _candidate_profile(snapshot: ComparisonSnapshot, name: str) -> dict | None:
         return service._fetch_candidate_profile(name, snapshot.nutrition_source)
     # The new adapter must not inherit the legacy tool's environment switch or
     # name-only cache. Resolve candidates against this exact baseline release.
+    return _matched_profile(snapshot.release_id, snapshot.nutrition_source, name)
+
+
+# Graph candidate names repeat across recipes (68% over 40 Living Lab recipes, 87% after 30), and one match takes ~0.2 s.
+# Keyed by release and region, so a cached answer is the one the matcher would give again. Kept in memory and in
+# matching_candidate_cache, with only the fields records() reads.
+@lru_cache(maxsize=8192)
+def _matched_profile(release_id: str, nutrition_source: str, name: str) -> dict | None:
+    from recipe_wrangler.repositories import matching_store
+    found, detail = matching_store.cached_candidate_match(release_id, nutrition_source, name)
+    if found:
+        return detail
     from recipe_wrangler.matching.runtime import engine
-    result = engine(snapshot.release_id).calculate(title=name, ingredient_names=[name],
-        original_texts=[name], weights=[100.0], source=snapshot.nutrition_source, serves=1.0)
+    result = engine(release_id).calculate(title=name, ingredient_names=[name],
+        original_texts=[name], weights=[100.0], source=nutrition_source, serves=1.0)
     details = result.get("details") or []
-    return details[0] if details else None
+    detail = _reference(details[0]) if details else None
+    matching_store.store_candidate_match(release_id, nutrition_source, name, detail)
+    return detail
+
+
+def _reference(detail: dict) -> dict:
+    facts = detail.get("selected_composition_facts") or {}
+    return {"catalogue_release": detail.get("catalogue_release"), "collection": detail.get("collection"),
+            "selected_candidate_id": detail.get("selected_candidate_id"),
+            "selected_composition_facts": {k: facts.get(k) for k in ("collection", "source_key", "native_id")}}
 
 
 def make_substitution_edit(snapshot: ComparisonSnapshot, position: int, target: ComparisonComposition, *,

@@ -403,11 +403,8 @@ def _plan_card(recipe: dict[str, Any]) -> dict[str, Any]:
     recipe_id = str(recipe.get("recipe_id") or "").strip()
     if recipe_id:
         recipe["adaptation"] = {
-            "suggestions_endpoint": f"/api/v1/recipes/{recipe_id}/adapt/suggestions",
-            "modes": [
-                "nutrition", "sustainability", "portion",
-                "reduce_quantity", "vegan", "vegetarian",
-            ],
+            "suggestions_endpoint": f"/api/v1/recipes/{recipe_id}/adaptations",
+            "modes": ["nutrition", "sustainability", "combined"],
         }
     return recipe
 

@@ -236,7 +236,8 @@ def diet_gating_allergens(detected: set[str], evidence: object) -> set[str]:
             continue
         hits = {_clean_lower(h) for h in (row.get("keyword_matches") or []) if isinstance(h, str)}
         real = hits - UMBRELLA_NON_GATING_KEYWORDS.get(allergen, frozenset())
-        kw_contains[allergen] = kw_contains.get(allergen, False) or bool(real)
+        # a row with no keyword hits is ontology or graph evidence, which always gates
+        kw_contains[allergen] = kw_contains.get(allergen, False) or not hits or bool(real)
     # an allergen with only possible/unknown evidence rows never gates (same rule as the graph classifier)
     return {a for a in detected if kw_contains.get(a, a not in possible_only)}
 

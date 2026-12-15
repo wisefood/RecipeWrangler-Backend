@@ -7,6 +7,7 @@ WHY = {
     'gain_too_small': 'Healthier options exist but the gain per serving is too small to be worth changing the recipe.',
     'alternatives_conflict_with_diet_or_allergen': 'Healthier options would add an allergen or break a diet the recipe respects.',
     'not_scored': 'The saved nutrition profile of this recipe cannot be reproduced reliably, so no change is suggested.',
+    'stored_swap_mismatch': 'The saved suggestion for this recipe needs to be checked again, so no change is suggested for now.',
 }
 
 

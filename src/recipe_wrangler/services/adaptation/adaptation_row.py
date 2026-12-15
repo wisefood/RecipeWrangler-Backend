@@ -230,6 +230,14 @@ def _addition_only(row):
     return bool(changes) and all('addition' in c or str(c.get('category')).startswith('add_') for c in changes)
 
 
+def _swap_matches_text(row):
+    """Whether a stored nutrition row's `swap` names the lines its text shows as changed. Not so when migration 20261208_0013 ran again over
+    rows regenerated after it (restored bundle, 14 Dec): it put the old change back into `swap` and left title, lines and benefit as they were."""
+    from .nutrients import matches_text
+    changes = row.get('swap') or []
+    return matches_text([changes] if isinstance(changes, dict) else changes, row.get('adapted'))
+
+
 def _swap_row(recipe_id, mode, region, allergens, diet, background, cost='any', time='any'):
     """The adaptation row for one recipe, mode and region, or None when nothing is stored and the mode has no engine.
     `background` truthy (the API route): the engine runs through live_jobs and the answer is `pending` while it is still going after
@@ -245,6 +253,9 @@ def _swap_row(recipe_id, mode, region, allergens, diet, background, cost='any', 
         fallback = get_any_adaptation(recipe_id, mode)
         if fallback is not None:
             row = dict(fallback, requested_region=region, region_fallback=True)
+    if mode == 'nutrition' and row is not None and row['status'] == 'adapted' and not _swap_matches_text(row):
+        # every later check (allergens, diet, cost, time, nutrients) reads `swap`, so none of them would be about the change the user reads
+        row = dict(row, status='not_scored', is_adapted=False, reason_code='stored_swap_mismatch', adapted=None, swap=None, benefit=None)
     if restricted and stored_swaps.enabled():
         if row is not None and row['status'] == 'adapted':
             checked = restrict_stored_row(row, allergens, diet)  # the reviewed default swap, when it fits everything the user asked

@@ -12,6 +12,7 @@ from fastapi import APIRouter, HTTPException, Path, Query
 
 from .schemas import (
     AdaptationResponse,
+    AnalysedRecipeRequest,
     SimulateRequest,
     SimulateResponse,
     SuggestionsRequest,
@@ -46,6 +47,18 @@ def stored_adaptation(
     if row is None:
         raise HTTPException(status_code=404, detail=f"No {mode} adaptation for recipe {recipe_id} in region {region}.")
     return row
+
+
+@router.post("/adapt", response_model=AdaptationResponse)
+def adapt_analysed_recipe(payload: AnalysedRecipeRequest) -> dict:
+    """The adaptation of a recipe we do not store (a user's own), from its /profile response. Same engines and answer shape as
+    `GET /{recipe_id}/adaptations`, computed in the request; nothing is saved and there are no similar-recipe alternatives.
+    409 `profile_outdated`: the food data changed since the analysis, call /profile again."""
+    from .inline_recipe import AnalysisError, adapt
+    try:
+        return adapt(payload)
+    except AnalysisError as error:
+        raise HTTPException(status_code=409 if error.reason == 'profile_outdated' else 422, detail=error.reason) from error
 
 
 @router.post("/{recipe_id}/adapt/enhance", response_model=EnhancementResponse)

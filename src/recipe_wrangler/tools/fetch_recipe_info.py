@@ -193,7 +193,11 @@ def fetch_recipe_info(
 
 def fetch_recipe_info_by_id(recipe_id: str, include_disabled: bool = False) -> Dict[str, Any]:
     """Fetch recipe metadata by recipe_id property."""
+    from recipe_wrangler.repositories.matching_store import inline_for
 
+    inline = inline_for(recipe_id)
+    if inline:
+        return dict(inline['recipe'])
     return fetch_recipe_info(recipe_id=recipe_id, include_disabled=include_disabled)
 
 

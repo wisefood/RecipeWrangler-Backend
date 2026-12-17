@@ -39,6 +39,11 @@ def _search(body):
 
 
 def recipe_doc(recipe_id):
+    from recipe_wrangler.repositories.matching_store import inline_for
+
+    inline = inline_for(recipe_id)
+    if inline:
+        return inline['doc']
     hits = _search({'size': 1, 'query': {'term': {'recipe_id': recipe_id}},
                     '_source': ['title', 'course_types', 'duration', 'cost_category', 'sust_per_serving', 'serves', 'nutri_points_*', 'nutri_score_*']})
     return hits[0]['_source'] if hits else None
@@ -137,7 +142,12 @@ def _same_food(old, new):
 
 
 def _profile_lines(recipe_id, region):
+    from recipe_wrangler.repositories.matching_store import inline_for
+
     from .service import _load_profile
+    inline = inline_for(recipe_id)
+    if inline:
+        return inline['active']['profile']['details'], inline['recipe']['serves']
     profile = _load_profile(recipe_id, region)
     return profile['nutrition_profiling_details'], (recipe_doc(recipe_id) or {}).get('serves')
 
@@ -178,7 +188,14 @@ def _profile_nutrients(recipe_ids, region):
                'WHERE recipe_id = ANY(:ids) AND nutrition_source = :source')
     with get_engine().connect() as conn:
         rows = conn.execute(sql, {'ids': list(recipe_ids), 'source': _region_to_source(region)}).all()
-    return {rid: values for rid, values in rows if values is not None}
+    found = {rid: values for rid, values in rows if values is not None}
+    from recipe_wrangler.repositories.matching_store import inline_for
+
+    for rid in recipe_ids:  # a recipe we do not store: its own numbers, from the request
+        inline = inline_for(rid)
+        if inline and inline['active']['nutrition_source'] == _region_to_source(region):
+            found[rid] = inline['active']['profile']['clean_totals_per_serving']
+    return found
 
 
 def _within_calories(recipe_id, region, candidates):

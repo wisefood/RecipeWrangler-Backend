@@ -13,6 +13,7 @@ import fcntl
 import json
 import os
 import re
+import sys
 import time
 from decimal import Decimal
 from pathlib import Path
@@ -674,14 +675,16 @@ def _call(llm, messages, model_cls, validate, calls):
     return None, problems
 
 
-def run_llm_stages(result: dict, recipe: dict, lines: list[dict], llm) -> dict:
-    """lines: [{position, text, weight_g}] in recipe order. Returns an unsaved draft or an explicit reason."""
+def run_llm_stages(result: dict, recipe: dict, lines: list[dict], llm, stages=None) -> dict:
+    """lines: [{position, text, weight_g}] in recipe order. Returns an unsaved draft or an explicit reason.
+    stages: another facet's wording and checks (`sustainability_llm.STAGES`); this module's own by default."""
+    h = stages or sys.modules[__name__]
     pack = result.get('candidate_pack') or []
     out = {'recipe_id': result['recipe_id'], 'original_title': result['title'], 'unsaved': True, 'calls': 0}
     if result.get('outcome') != 'adapted' or not pack:
         return dict(out, status='no_candidates')
     title, steps, calls = result['title'], flat_steps(recipe.get('instructions')), []
-    choice, problems = _call(llm, choice_messages(title, lines, steps, pack), ChoiceOut, lambda o: validate_choice(o, pack), calls)
+    choice, problems = _call(llm, h.choice_messages(title, lines, steps, pack), ChoiceOut, lambda o: validate_choice(o, pack), calls)
     out['calls'] = len(calls)
     if choice is None:
         return dict(out, status='choice_failed', failure=problems)
@@ -689,23 +692,23 @@ def run_llm_stages(result: dict, recipe: dict, lines: list[dict], llm) -> dict:
     if choice.choice is None:
         return dict(out, status='no_culinary_candidate')
     candidate = next(c for c in pack if c['id'] == choice.choice)
-    changed = candidate_lines(candidate, lines)
+    changed = h.candidate_lines(candidate, lines)
     rewrite, problems = _call(llm, rewrite_messages(title, lines, steps, candidate, changed), RewriteOut,
-                              lambda o: (restore_unrelated_steps(o, steps, candidate, changed), fix_stale_quantities(o, changed), fix_pasta_shape(o, steps, changed), fix_leftover_swap_words(o, candidate), validate_rewrite(o, title, steps, candidate, changed, lines))[4], calls)
+                              lambda o: (restore_unrelated_steps(o, steps, candidate, changed), fix_stale_quantities(o, changed), fix_pasta_shape(o, steps, changed), fix_leftover_swap_words(o, candidate), h.validate_rewrite(o, title, steps, candidate, changed, lines))[4], calls)
     out['calls'] = len(calls)
     out['candidate'] = candidate
     if rewrite is None:
         swaps = swap_words(candidate)
         return dict(out, status='rewrite_failed', failure=problems, last_raw=LAST_RAW.get('RewriteOut'), fallback_title=fallback_title(title, swaps))
     by_pos = {c['position']: c for c in changed}
-    final_lines = [dict(l.model_dump(), new=display_line(by_pos[l.position]['old'], l.new, by_pos[l.position]['suggested_new'], by_pos[l.position]['swap'], by_pos[l.position].get('label'), by_pos[l.position].get('matched'), by_pos[l.position].get('scaled', False), by_pos[l.position].get('partial', False), by_pos[l.position].get('weight_g')), model_new=l.new) for l in rewrite.ingredient_lines]
+    final_lines = [dict(l.model_dump(), new=h.display_line(by_pos[l.position]['old'], l.new, by_pos[l.position]['suggested_new'], by_pos[l.position]['swap'], by_pos[l.position].get('label'), by_pos[l.position].get('matched'), by_pos[l.position].get('scaled', False), by_pos[l.position].get('partial', False), by_pos[l.position].get('weight_g')), model_new=l.new) for l in rewrite.ingredient_lines]
     bad = final_line_problems(candidate, lines, final_lines)
     if bad:
         return dict(out, status='restriction_failed', failure=bad)
-    notes = swap_notes(candidate)
+    notes = h.swap_notes(candidate)
     return dict(out, status='ok', title=rewrite.title, title_changed=rewrite.title.strip().lower() != title.strip().lower(),
                 instructions=[re.sub(r'\b1 (tablespoon|teaspoon|cup|dessertspoon)s\b', r'1 \1', STEP_NUMBER.sub('', s.text)) for s in rewrite.instructions], ingredient_lines=final_lines,
-                notes=notes, benefit=benefit_block(candidate, rewrite.tip, notes))
+                notes=notes, benefit=h.benefit_block(candidate, rewrite.tip, notes))
 
 
 class TimeTipOut(BaseModel):

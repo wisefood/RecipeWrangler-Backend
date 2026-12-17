@@ -1,6 +1,7 @@
 """Versioned matching persistence; independent of the recipe graph."""
 from __future__ import annotations
 
+from contextvars import ContextVar
 import hashlib
 import json
 from sqlalchemy import text
@@ -10,6 +11,15 @@ from recipe_wrangler.utils.nutrition_postgres import get_engine
 def digest(value) -> str:
     return hashlib.sha256(json.dumps(value,sort_keys=True,ensure_ascii=False,
         separators=(',',':'),allow_nan=False).encode()).hexdigest()
+
+
+# A recipe sent with a request (adaptation of a user's own recipe) answers the profile, recipe and price-line reads in place of the databases.
+inline_recipe: ContextVar[dict | None] = ContextVar('inline_recipe', default=None)
+
+
+def inline_for(recipe_id: str) -> dict | None:
+    found = inline_recipe.get()
+    return found if found and found['recipe']['recipe_id'] == recipe_id else None
 
 
 def deployment() -> dict:
@@ -198,19 +208,15 @@ def insert_run(c,recipe_id: str, source: str, release_id: str | None, version: s
     return run_id
 
 
-def persist_profile_record(connection,record: dict) -> str | None:
-    """Activate saved analyses only after an explicit production deployment."""
+def record_profile(record: dict) -> tuple | None:
+    """(release_id, mechanism_version, inputs, profile) of one profiled recipe, or None when it cannot be saved as a matching run."""
     details=record.get('nutrition_profiling_details') or []
     source=record.get('nutrition_source')
     if source not in {'eu','irish','hungarian','slovenian'} or not details:return None
     releases={d.get('catalogue_release') for d in details}
     versions={d.get('mechanism_version') for d in details}
     if len(releases)!=1 or None in releases or len(versions)!=1 or None in versions:return None
-    release_id=next(iter(releases));version=next(iter(versions));recipe_id=record['recipe_id']
-    old=connection.execute(text('''SELECT row_to_json(p) FROM "nutrients-recipe-profiles" p
-        WHERE recipe_id=:recipe AND nutrition_source=:source'''),{'recipe':recipe_id,'source':source}).scalar()
-    if old:
-        insert_run(connection,recipe_id,source,None,'legacy_snapshot_complete_v2',{'profile':old},old)
+    release_id=next(iter(releases));version=next(iter(versions))
     profile={'title':record.get('title'),'details':details,'catalogue_release':release_id,
         'mechanism_version':version,'clean_totals':record.get('total_nutrients'),
         'clean_totals_per_serving':record.get('total_nutrients_per_serving'),
@@ -221,14 +227,27 @@ def persist_profile_record(connection,record: dict) -> str | None:
     inputs={'names':[d.get('ingredient') or d.get('name') for d in details],
         'weights':[d.get('weight_g') for d in details],
         'originals':[d.get('original_ingredient_text') for d in details]}
-    active = connection.execute(text('''SELECT mode='new' AND release_id=:release
-        FROM matching_deployment WHERE singleton'''), {'release': release_id}).scalar() is True
     profile['nutri_score_breakdown'] = record.get('nutri_score_breakdown')
     profile['nutrition_quality'] = (record.get('profiling_quality') or {}).get('nutrition_quality')
     quality = record.get('profiling_quality') or {}
     profile.update(quality.get('nutrition_completeness') or {})
     profile['serves'] = quality.get('serves') or (record.get('trace') or {}).get('serves')
     profile['source_key'] = source
+    return release_id, version, inputs, profile
+
+
+def persist_profile_record(connection,record: dict) -> str | None:
+    """Activate saved analyses only after an explicit production deployment."""
+    built=record_profile(record)
+    if built is None:return None
+    release_id,version,inputs,profile=built
+    recipe_id=record['recipe_id'];source=record['nutrition_source']
+    old=connection.execute(text('''SELECT row_to_json(p) FROM "nutrients-recipe-profiles" p
+        WHERE recipe_id=:recipe AND nutrition_source=:source'''),{'recipe':recipe_id,'source':source}).scalar()
+    if old:
+        insert_run(connection,recipe_id,source,None,'legacy_snapshot_complete_v2',{'profile':old},old)
+    active = connection.execute(text('''SELECT mode='new' AND release_id=:release
+        FROM matching_deployment WHERE singleton'''), {'release': release_id}).scalar() is True
     run_id = insert_run(connection,recipe_id,source,release_id,version,inputs,profile,activate=active)
     if active:
         enqueue_projection(connection, recipe_id)
@@ -243,6 +262,9 @@ def enqueue_projection(connection, recipe_id: str) -> None:
 
 
 def active_profile(recipe_id: str, source: str, *, include_provenance: bool = False) -> dict | None:
+    inline = inline_for(recipe_id)
+    if inline:
+        return dict(inline['active']) if source == inline['active']['nutrition_source'] else None
     columns = 'r.run_id,r.profile,r.mechanism_version,r.release_id'
     if include_provenance:
         columns += ',r.recipe_id,r.nutrition_source,r.input_hash'

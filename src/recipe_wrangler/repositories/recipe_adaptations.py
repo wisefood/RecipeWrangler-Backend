@@ -2,6 +2,8 @@
 
 from sqlalchemy import text
 
+from recipe_wrangler.repositories.matching_store import inline_for, inline_recipe
+
 from recipe_wrangler.utils.nutrition_postgres import get_engine
 
 _SQL = text(
@@ -18,6 +20,10 @@ _SQL_ANY_REGION = text(
 
 
 def get_adaptation(recipe_id: str, mode: str, region: str) -> dict | None:
+    inline = inline_for(recipe_id)
+    if inline:
+        row = inline.get('rows', {}).get((mode, region))
+        return dict(row) if row else None
     with get_engine().connect() as conn:
         row = conn.execute(_SQL, {"recipe_id": recipe_id, "mode": mode, "region": region}).mappings().first()
     return dict(row) if row else None
@@ -25,6 +31,8 @@ def get_adaptation(recipe_id: str, mode: str, region: str) -> dict | None:
 
 def get_any_adaptation(recipe_id: str, mode: str) -> dict | None:
     """The stored row in the recipe's home region — the fallback when the requested region has no row of its own."""
+    if inline_for(recipe_id):
+        return None
     with get_engine().connect() as conn:
         row = conn.execute(_SQL_ANY_REGION, {"recipe_id": recipe_id, "mode": mode}).mappings().first()
     return dict(row) if row else None
@@ -68,6 +76,9 @@ def set_answer(recipe_id: str, mode: str, region: str, answer: dict) -> None:
 
 def get_candidates(recipe_id: str, region: str) -> dict | None:
     """All stored swap candidates of a recipe in one region; None when absent or the table is not migrated yet."""
+    inline = inline_for(recipe_id)
+    if inline:
+        return inline.get('candidates', {}).get(region)
     try:
         with get_engine().connect() as conn:
             row = conn.execute(text("SELECT data FROM recipe_swap_candidates WHERE recipe_id = :r AND region = :g"),
@@ -86,12 +97,19 @@ def set_candidates(recipe_id: str, region: str, run_id: str, data: dict) -> None
 
 
 def get_review(key: str) -> dict | None:
+    inline = inline_recipe.get()
+    if inline:  # verdicts on a recipe we do not store stay in memory
+        return inline['reviews'].get(key)
     with get_engine().connect() as conn:
         row = conn.execute(text("SELECT verdict FROM adaptation_swap_reviews WHERE key = :k"), {"k": key}).first()
     return row[0] if row else None
 
 
 def set_review(key: str, verdict: dict) -> None:
+    inline = inline_recipe.get()
+    if inline:
+        inline['reviews'][key] = verdict
+        return
     import json
     with get_engine().begin() as conn:
         conn.execute(text("INSERT INTO adaptation_swap_reviews (key, verdict) VALUES (:k, CAST(:v AS jsonb)) ON CONFLICT (key) DO NOTHING"),

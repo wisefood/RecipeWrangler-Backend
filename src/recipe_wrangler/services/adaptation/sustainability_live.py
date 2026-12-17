@@ -10,6 +10,7 @@ from functools import lru_cache
 from recipe_wrangler.tools import sustainability_factors as FM
 
 from . import nutrition_adaptation_llm as L
+from . import nutrition_adaptation as na
 from . import sustainability_adaptation as sa
 from .food_roles import content_words
 from .nutrition_adaptation import user_restriction_problems
@@ -32,6 +33,16 @@ ALIASES = [  # target record label -> the name a cook uses
 COUNT_LINE = re.compile(r'^\s*\d+\s+(?!(?:g|kg|ml|l|oz|lb|tbsp|tsp|tablespoons?|teaspoons?|cups?|x)\b)', re.I)
 OLD_FOODS = re.compile(r'\b(beef|veal|lamb|mutton|pork|tuna|cod|haddock|pollock|whiting|plaice|prawns?|shrimps?|bacon|ham|salami|pepperoni|butter|cheddar|gouda|edam|emmental|gruy[eè]re|cheese|chicken|turkey|cream|cr[eè]me fra[iî]che)\b', re.I)
 _POOLS = {}
+
+
+def warm():
+    """Build every region's swap pool for the active release, so no user's first request does it (about 3 s each)."""
+    from recipe_wrangler.repositories.matching_store import deployment
+    from .service import _region_to_source
+    release_id = deployment()['release_id']
+    for region in ('IE', 'HU', 'SI', 'EU'):
+        source = _region_to_source(region)
+        _POOLS[release_id, source] = sa._pool(na.release_records(release_id), source, label_factor_for)
 
 
 @lru_cache(maxsize=1)

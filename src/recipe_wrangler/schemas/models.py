@@ -413,8 +413,8 @@ class RecipeProfileRequest(BaseModel):
         description="Country/region code used to select nutrition source: IE, HU, EU, or SI.",
     )
     persist_trace: bool = Field(
-        default=True,
-        description="Whether to persist profiling trace metadata into Postgres.",
+        default=False,
+        description="Save the result as the profile of our recipe with the same title. Leave off for a user's own recipe.",
     )
     serves: Optional[float] = Field(
         default=None,

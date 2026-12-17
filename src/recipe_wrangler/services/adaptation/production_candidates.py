@@ -8,6 +8,13 @@ from .comparison_store import ComparisonLoadError
 from .nutritional_variants import stated
 
 
+# A ready release never changes, so a lookup made for one recipe serves the next. The fetch function is part of the key, so a
+# replaced one (tests) is never answered from the cache. ponytail: rows are shared, callers only read them.
+@lru_cache(maxsize=8192)
+def _released(fetch, *args, **kwargs) -> tuple[dict, ...]:
+    return tuple(fetch(*args, **kwargs))
+
+
 def _same_table_identity_records(snapshot: ComparisonSnapshot, original, name: str) -> list[dict]:
     from recipe_wrangler.matching.anatomy import _label_annotator
     from recipe_wrangler.repositories import matching_store
@@ -22,11 +29,11 @@ def _same_table_identity_records(snapshot: ComparisonSnapshot, original, name: s
         return []
     source = original.composition
     state = stated(source, 'preparation_state')
-    return matching_store.identity_composition_records(snapshot.release_id,
+    return list(_released(matching_store.identity_composition_records, snapshot.release_id,
         'nutritional_ingredients_' + snapshot.nutrition_source, dataset=source.source_dataset,
         source_release=source.source_release, identity=identity,
         state=state if isinstance(state, str) and state not in {'', 'unknown'} else None,
-        **({'include_other_sources': True} if snapshot.input_policy == 'production_estimate' else {}))
+        **({'include_other_sources': True} if snapshot.input_policy == 'production_estimate' else {})))
 
 
 def food_part_candidate_records(snapshot: ComparisonSnapshot, position: int) -> tuple[list[dict], list[str]]:
@@ -175,7 +182,7 @@ def production_candidate_stream(snapshot: ComparisonSnapshot, position: int, *,
             if key in seen:
                 continue
             seen.add(key)
-            resolved = matching_store.composition_records(snapshot.release_id, collection, **(
+            resolved = _released(matching_store.composition_records, snapshot.release_id, collection, **(
                 {"candidate_id": str(identifier)} if identifier is not None else {"native_id": str(facts["native_id"])}))
             if len(resolved) == 1:
                 emitted += 1

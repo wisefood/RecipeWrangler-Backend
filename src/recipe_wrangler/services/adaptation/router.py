@@ -52,7 +52,7 @@ def stored_adaptation(
 @router.post("/adapt", response_model=AdaptationResponse)
 def adapt_analysed_recipe(payload: AnalysedRecipeRequest) -> dict:
     """The adaptation of a recipe we do not store (a user's own), from its /profile response. Same engines and answer shape as
-    `GET /{recipe_id}/adaptations`, computed in the request; nothing is saved and there are no similar-recipe alternatives.
+    `GET /{recipe_id}/adaptations`, computed in the request; nothing is saved. With no usable swap, `alternatives` lists similar catalogue recipes.
     409 `profile_outdated`: the food data changed since the analysis, call /profile again."""
     from .inline_recipe import AnalysisError, adapt
     try:

@@ -120,9 +120,19 @@ async def startup_event():
         except Exception:
             logging.getLogger(__name__).warning("sustainability pool warmup failed", exc_info=True)
 
+    def _warm_simulate() -> None:
+        """Load the /simulate swap foods (about 9 s) before the first user opens it."""
+        import logging
+        try:
+            from recipe_wrangler.services.adaptation.simulate import warm
+            warm()
+        except Exception:
+            logging.getLogger(__name__).warning("simulate warmup failed", exc_info=True)
+
     import threading
     threading.Thread(target=_warm_search_app, name="search-app-warmup", daemon=True).start()
     threading.Thread(target=_warm_pools, name="pool-warmup", daemon=True).start()
+    threading.Thread(target=_warm_simulate, name="simulate-warmup", daemon=True).start()
 
 
 @app.on_event("shutdown")

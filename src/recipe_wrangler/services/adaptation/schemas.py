@@ -83,6 +83,22 @@ class AnalysedRecipeRequest(BaseModel):
         return self
 
 
+class SimulationEdit(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    position: int
+    op: Literal["swap", "grams", "remove"]
+    candidate_id: Optional[str] = Field(None, description="For 'swap': a food from GET /simulate/foods.")
+    weight_g: Optional[float] = Field(None, ge=0, description="New grams; a swap keeps the old weight when omitted.")
+
+
+class SimulationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    region: Region
+    edits: List[SimulationEdit] = Field(default_factory=list)
+    allergens: list[str] = Field(default_factory=list, description="User's allergens; a swap that adds one is reported, not blocked.")
+    diet: Literal["vegan", "vegetarian", "pescatarian"] | None = Field(None, description="User's diet; a swap that breaks it is reported.")
+
+
 class SuggestionsRequest(BaseModel):
     region: Region = Field(..., description="Nutrition region: IE / HU / EU / SI.")
     mode: Mode = Field(

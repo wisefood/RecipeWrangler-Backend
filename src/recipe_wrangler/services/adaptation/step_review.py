@@ -27,7 +27,8 @@ class ReviewOut(BaseModel):
     notes: list[str] = Field(default_factory=list)
 
 
-META = re.compile(r'no change|not needed|was added|unchanged|as requested|as instructed', re.I)
+META = re.compile(r'no change|not needed|was added|unchanged|as requested|as instructed|not in the ingredient|'
+                  r'\b(?:remove|omit|delete|skip) (?:this|the|these) steps?\b|\bsteps? (?:should|must|can) be (?:removed|omitted|deleted|skipped)', re.I)
 
 
 def problems_with(out: ReviewOut, row) -> list[str]:

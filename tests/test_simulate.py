@@ -676,3 +676,47 @@ def test_a_database_name_or_a_lost_when_is_refused_in_the_steps():
     assert problems('Cook the peas.', 'Cook the beans, edamame, frozen.', beans)
     assert problems('Cook the peas.', 'Cook the edamame beans.', beans) == []
     assert problems('Add water and salt. When it boils, cover.', 'Add water and cover.', SALT_OUT)
+
+
+ALMONDS, SUGAR, OIL = ('100g almonds (skin-on)', 'almonds'), ('100g caster sugar', 'caster sugar'), ('1 tbsp olive oil', 'olive oil')
+
+
+@pytest.mark.parametrize('step, food, grams, others, shown', [
+    ('Soak 100g almonds in water.', ALMONDS, '50g', [], 'Soak 50g almonds in water.'),
+    ('Soak the 100 g of whole almonds for 100 minutes.', ALMONDS, '50g', [], 'Soak the 50g of whole almonds for 100 minutes.'),
+    ('Add the almonds (100g) and stir.', ALMONDS, '50g', [], 'Add the almonds (50g) and stir.'),
+    ('Mix 100g almonds with 100g caster sugar.', ALMONDS, '50g', [SUGAR], 'Mix 50g almonds with 100g caster sugar.'),
+    ('Mix 100g caster sugar with 100g almonds.', ALMONDS, '50g', [SUGAR], 'Mix 100g caster sugar with 50g almonds.'),
+    ('Heat 1 tbsp olive oil, then add 1 tbsp water.', OIL, '7g', [], 'Heat 7g olive oil, then add 1 tbsp water.'),
+    ('Heat 1 tbsp sesame oil.', OIL, '7g', [('1 tbsp sesame oil', 'sesame oil')], 'Heat 1 tbsp sesame oil.'),
+    ('Chop 1/2 cup of celery and 1/4 cup of onion.', ('1/2 cup celery', 'celery'), '30g', [('1/4 cup onion', 'onion')], 'Chop 30g of celery and ¼ cup of onion.'),
+    ('Save 1/2 cup pasta water.', ('2 cups penne pasta', 'penne pasta'), '90g', [], 'Save 1/2 cup pasta water.'),  # half a cup is not 2 cups
+    ('Add 1/8 cup oil.', ('8 cups oil', 'oil'), '90g', [], 'Add 1/8 cup oil.'),
+    ('Add ½ tsp of the black pepper and the white pepper.', ('½ tsp white pepper', 'white pepper'), '1g', [('1 tsp black pepper', 'black pepper')],
+     'Add ½ tsp of the black pepper and the white pepper.'),
+    ('Heat 1 tbsp oil.', ('1 tbsp oil, plus 2 tsp', 'oil'), '9g', [], 'Heat 1 tbsp oil.'),  # the new grams cover both amounts
+    ('Soak 80g of the almonds.', ALMONDS, '50g', [], 'Soak 80g of the almonds.')])  # a part of the food: not its whole amount
+def test_a_changed_amount_is_written_into_the_step_by_code(step, food, grams, others, shown):
+    assert S._new_amount(step, *food, grams, others) == shown
+
+
+GRAMS_LINES = {0: dict(position=0, text='500g pork', name='pork', label='Pork, raw', weight_g=500.0, cf=10.0, role='red_meat'),
+               1: dict(position=1, text='14g oil', name='oil', label='Oil', weight_g=14.0, cf=3.0, role='oil')}
+
+
+def test_a_grams_edit_updates_the_steps_without_a_model_call(monkeypatch):
+    model = FakeModel()
+    _card(monkeypatch, model, GRAMS_LINES)
+    monkeypatch.setitem(S._load('x', 'IE'), 'steps', ['Fry 500g pork in the oil for 5 minutes.'])
+    card = S.full_recipe('x', 'IE', [dict(position=0, op='grams', weight_g=250)])
+    assert card['steps'] == ['Fry 250g pork in the oil for 5 minutes.'] and not model.calls
+    assert card['steps_rewritten'] is True and card['steps_reason'] is None
+
+
+def test_a_swap_with_new_grams_gets_the_new_amount(monkeypatch):
+    model = FakeModel(_answer('Fry 250g chicken in the oil for 5 minutes.'))
+    _card(monkeypatch, model, GRAMS_LINES)
+    monkeypatch.setitem(S._load('x', 'IE'), 'steps', ['Fry 500g pork in the oil for 5 minutes.'])
+    card = S.full_recipe('x', 'IE', [dict(position=0, op='swap', candidate_id='cornfed', weight_g=250)])
+    assert card['steps'] == ['Fry 250g chicken in the oil for 5 minutes.'] and card['steps_rewritten'] is True
+    assert 'Fry 250g pork' in model.calls[0][1]['content']

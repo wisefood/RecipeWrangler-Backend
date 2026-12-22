@@ -748,8 +748,6 @@ def _steps_problems(out, steps, changes, kept_names):
         problems.append('invented quantities: ' + ', '.join(f'{n} {u}' for n, u in sorted(invented)))
     for old_text, old_name, new_text, new_name in changes:
         old_word = llm.food_word(old_name)
-        if new_text and new_name is None:
-            continue  # grams only
         if _mentions(old_word, new_steps) and not _mentions(old_word, kept_names + [new_name or '']):
             problems.append(f'"{old_word}" is still mentioned' + ('' if new_name else ' but was removed from the recipe'))
         if new_name and _mentions(old_word, steps) and not _mentions(llm.food_word(new_name), new_steps):
@@ -759,18 +757,53 @@ def _steps_problems(out, steps, changes, kept_names):
     return problems
 
 
-def _rewritten_steps(title, new_title, steps, changes, kept_names, before, after):
-    """(steps, rewritten, reason). The model runs only when a changed food or a changed amount appears in the steps."""
-    touched = [i for i, step in enumerate(steps) if any(
-        _mentions(llm.food_word(c[1]), [step]) if c[2] is None or c[3] else bool(llm.quantities(c[0]) & llm.quantities(step)) for c in changes)]
+ASCII_FRACTION = re.compile(r'(?<![\d/])(1/2|1/4|3/4|1/3|2/3)(?![\d/])')
+
+
+def _signs(text):
+    return ASCII_FRACTION.sub(lambda m: dict(zip(('1/2', '1/4', '3/4', '1/3', '2/3'), '½¼¾⅓⅔'))[m[0]], text)
+
+
+def _new_amount(original, text, name, grams, others):
+    """The step with a line's new amount, written by code: only where the old amount stands next to the food's name, and no other line
+    (`others`: text and name) fits that place better, or as well with the same amount. An amount alone ('1 tbsp water' beside '1 tbsp oil') is left as it is."""
+    def amounts(t):
+        return {q for q in llm.quantities(_signs(t)) if q[1] not in ('deg', 'min', 'h')}
+    def named(name, near):
+        return len({llm.stem(w) for w in llm.words(name) if w not in llm.STOP} & near)
+    if re.search(r'\bplus\b', text, re.I) and len(amounts(text)) > 1:
+        return original  # '1 tbsp oil, plus 2 tsp': the new grams are the sum of both
+    step = _signs(original)
+    old, found = amounts(text), list(llm.QUANTITY.finditer(step))
+    changed = False
+    for i, m in reversed(list(enumerate(found))):
+        if not amounts(m[0]) & old or step[:m.start()].endswith('/'):
+            continue
+        ahead = step[m.end():found[i + 1].start() if i + 1 < len(found) else None]
+        behind = step[found[i - 1].end() if i else 0:m.start()] if step[:m.start()].endswith('(') else ''
+        near = {llm.stem(w) for w in llm.words(behind)[-2:] or llm.words(re.split(r'[.,;)]|\b(?:and|with)\b', ahead)[0])[:5]}
+        mine = named(name, near)
+        if mine and not any(named(n, near) > mine or named(n, near) == mine and amounts(t) & amounts(m[0]) for t, n in others):
+            step, changed = step[:m.start()] + grams + step[m.end():], True
+    return step if changed else original
+
+
+def _rewritten_steps(title, new_title, original, changes, kept_names, before, after, amounts=()):
+    """(steps, rewritten, reason). Code writes the new amounts (`amounts`: arguments of _new_amount); the model runs only when a swapped
+    or removed food appears in the steps."""
+    steps = original
+    for amount in amounts:
+        steps = [_new_amount(step, *amount) for step in steps]
+    changes = [c for c in changes if c[2] is None or c[3]]
+    touched = [i for i, step in enumerate(steps) if any(_mentions(llm.food_word(c[1]), [step]) for c in changes)]
     if not touched:
-        return steps, False, 'no_change_needed'
+        return (steps, True, None) if steps != original else (original, False, 'no_change_needed')
     key = json.dumps([title, steps, changes, kept_names])
     if key in _STEP_CACHE:
         return _STEP_CACHE[key]
     model = _model()
     if model is None:
-        return steps, False, 'model_off'
+        return original, False, 'model_off'
     todo = [steps[i] for i in touched]  # the model sees only the steps to edit; code keeps the others as they are
     user = {'title_before': title, 'title_after': new_title, 'ingredients_before': before, 'ingredients_after': after,
             'changes': [{'before': c[0], 'after': c[2] or 'removed'} for c in changes],
@@ -780,9 +813,9 @@ def _rewritten_steps(title, new_title, steps, changes, kept_names, before, after
         out, problems = llm._call(model, messages, StepsOut, lambda o: _steps_problems(o, todo, changes, kept_names), [])
     except Exception:  # timeout, provider error, spent key: the card keeps the original steps
         logging.getLogger(__name__).warning('simulate step rewrite failed', exc_info=True)
-        return steps, False, 'model_unavailable'
+        return original, False, 'model_unavailable'
     if out is None:  # not cached: one bad answer must not fix the card to the old steps until a restart
-        return steps, False, 'rewrite_rejected'
+        return original, False, 'rewrite_rejected'
     new = dict(zip(touched, (llm.STEP_NUMBER.sub('', s.text) for s in out.instructions)))
     result = [new.get(i, step) for i, step in enumerate(steps)], True, None
     if len(_STEP_CACHE) > 1000:
@@ -817,6 +850,9 @@ def full_recipe(recipe_id, region, edits):
     changes = [[lines[p]['text'], lines[p]['name'] or lines[p]['label'], None if not after[p]['weight_g'] and lines[p]['weight_g'] else _edited_text(lines[p], after[p]),
                 after[p]['name'] if after[p]['label'] != lines[p]['label'] else None] for p in sorted(edited)]
     kept = [l['name'] or l['label'] for p, l in lines.items() if p not in edited]
-    steps, rewritten, reason = _rewritten_steps(ctx['title'], title, list(ctx['steps']), changes, kept, [l['text'] for l in lines.values()], ingredients)
+    amounts = [(lines[p]['text'], lines[p]['name'] or lines[p]['label'], f"{round(after[p]['weight_g'], 1):g}g",
+                [(l['text'], l['name'] or l['label']) for q, l in lines.items() if q != p])
+               for p in sorted(edited) if after[p]['weight_g'] and after[p]['weight_g'] != lines[p]['weight_g']]
+    steps, rewritten, reason = _rewritten_steps(ctx['title'], title, list(ctx['steps']), changes, kept, [l['text'] for l in lines.values()], ingredients, amounts)
     return dict(recipe_id=recipe_id, region=ctx['region'], title=title, serves=ctx['serves'], ingredients=ingredients,
                 changed_lines=changed, steps=steps, steps_rewritten=rewritten, steps_reason=reason, duration_min=ctx['duration'])

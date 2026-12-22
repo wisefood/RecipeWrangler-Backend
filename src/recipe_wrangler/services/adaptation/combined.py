@@ -5,15 +5,16 @@ MIN_GAIN_POINTS = 1  # a swap must improve the Nutri-Score by at least this many
 SCORE_NUTRIENTS = ('energy_kcal', 'sugar_g', 'saturated_fat_g', 'sodium_mg', 'protein_g', 'fibre_g')  # a missing one would count as zero
 
 
-def passes(letter_before, letter_after, points_before, points_after, co2_before, co2_after, kcal_before, kcal_after, need_co2=True):
-    """CO2e and energy are per serving. A missing value never counts as an improvement."""
-    if letter_after > letter_before or points_before - points_after < MIN_GAIN_POINTS:
+def passes(letter_before, letter_after, points_before, points_after, co2_before, co2_after, kcal_before, kcal_after, need_co2=True, keep=False):
+    """CO2e and energy are per serving. A missing value never counts as an improvement.
+    keep (Cheaper alone, owner 21 Dec): neither goal has to improve, both may only not get worse."""
+    if letter_after > letter_before or points_before - points_after < (0 if keep else MIN_GAIN_POINTS):
         return False
     if kcal_before is None or kcal_after is None or kcal_after > kcal_before + MAX_EXTRA_KCAL:
         return False
     if not need_co2:
         return True
-    return bool(co2_before) and co2_after is not None and co2_after <= (1 - MIN_CO2_CUT) * co2_before + 1e-9
+    return bool(co2_before) and co2_after is not None and co2_after <= (1 - (0 if keep else MIN_CO2_CUT)) * co2_before + 1e-9
 
 
 def passes_one_goal(letter_before, letter_after, points_before, points_after, co2_before, co2_after, kcal_before, kcal_after):
@@ -67,12 +68,13 @@ def _sustainability_change(c, serves):
     return {c['position']: ([(c['weight_after_g'], values)], -c['saved_per_serving'] * serves)}  # the engine's own saving (edible weight for bone-in meat)
 
 
-def substitute(pack, sustainability_candidates, evaluate, lines, values_by_id, factor, co2_total, serves, need_co2=True, one_goal=False, price_ok=None):
+def substitute(pack, sustainability_candidates, evaluate, lines, values_by_id, factor, co2_total, serves, need_co2=True, one_goal=False, price_ok=None, keep=False):
     """The best change to the recipe itself, or None. Singles from both engines, then one nutrition plus one sustainability change.
 
     pack: adapt_snapshot()['candidate_pack']; sustainability_candidates: sa.adapt()['candidates']; evaluate: make_evaluator()['evaluate'];
     lines: {position: (weight_g, kg CO2e per kg or None)}; factor(label, candidate_id) -> kg CO2e per kg or None; co2_total: recipe kg CO2e or None.
-    one_goal: the rule of `passes_one_goal`; the choice is the biggest gain on the weak goal ('goal' in the result says which)."""
+    one_goal: the rule of `passes_one_goal`; the choice is the biggest gain on the weak goal ('goal' in the result says which).
+    keep: the rule of `passes` with keep=True."""
     nutrition, green = [], []
     for option in pack:
         edits = [_nutrition_change(p, values_by_id, lines, factor) for p in option['changes']]
@@ -92,7 +94,7 @@ def substitute(pack, sustainability_candidates, evaluate, lines, values_by_id, f
         co2_after = None if co2_total is None or any(d is None for d in deltas) else co2_total + sum(deltas)
         before, after = r['before_per_serving'].get('energy_kcal'), r['after_per_serving'].get('energy_kcal')
         args = (r['grade_before'][-1], r['grade_after'][-1], r['score_before'], r['score_after'], co2_total, co2_after, before, after)
-        if not (passes_one_goal(*args) if one_goal else passes(*args, need_co2)):
+        if not (passes_one_goal(*args) if one_goal else passes(*args, need_co2, keep)):
             continue
         cut = (co2_total - co2_after) / co2_total if co2_total and co2_after is not None else None
         passing.append(dict(id=name, n_changes=len(changes), points_gained=r['score_before'] - r['score_after'], co2_cut=cut if need_co2 else 0,

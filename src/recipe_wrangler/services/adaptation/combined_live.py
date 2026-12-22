@@ -13,6 +13,7 @@ WHY = {
     'recipe_breaks_user_restriction': 'This recipe already contains a food you excluded, so no change can make it suitable.',
     'not_scored': 'This recipe cannot be scored for both nutrition and sustainability.',
 }
+COST_WHY = {**WHY, 'no_cheaper_option': 'No ingredient change makes this recipe cheaper without making its Nutri-Score or carbon footprint worse.'}
 
 
 def _row(recipe_id, region, status, reason_code=None, **extra):
@@ -70,7 +71,7 @@ def _old_food(c):
     return m.group(1).lower() if m else sl.L.food_word(c.get('source_line') or c.get('matched_label') or '')
 
 
-def _tip(changes, best, one_goal=False):
+def _tip(changes, best, one_goal=False, keep=False):
     """What changes and by how much, in one sentence of code (the model is never involved)."""
     parts = []
     for c in changes:
@@ -78,6 +79,8 @@ def _tip(changes, best, one_goal=False):
         new = _name(c) if c.get('candidate_label') else ''
         parts.append(f'less {old}' if c.get('operation') == 'REDUCE_AMOUNT' else f'the {old} with {new}' if new else f'the {old}')
     verb = 'We use ' if all(p.startswith('less') for p in parts) else 'We replace '
+    if keep:
+        return f"{verb}{' and '.join(parts)}: the recipe costs less per serving and its Nutri-Score and footprint do not get worse."
     grade = (f"improves from {best['grade_before']} to {best['grade_after']}" if best['grade_after'] != best['grade_before']
              else f"improves by {best['points_gained']} point{'s' * (best['points_gained'] > 1)}")
     cut = round(-best['co2_change_pct'])
@@ -88,7 +91,7 @@ def _tip(changes, best, one_goal=False):
     return f"{verb}{' and '.join(parts)}: the Nutri-Score {grade} and the footprint falls by {cut}% (CO2e per serving)."
 
 
-def build_row(recipe_id, region, title, lines, steps, best, one_goal=False):
+def build_row(recipe_id, region, title, lines, steps, best, one_goal=False, keep=False):
     """lines: {position: original text}; best: the choice of `combined.substitute`."""
     changes = [_change(c) for c in best['changes']]
     adapted, changed = dict(lines), []
@@ -102,13 +105,26 @@ def build_row(recipe_id, region, title, lines, steps, best, one_goal=False):
     return _row(recipe_id, region, 'adapted', swap=changes,
                 original=dict(title=title, lines=list(lines.values()), steps=steps),
                 adapted=dict(title=retitle(title, changes), lines=list(adapted.values()), steps=steps, changed_positions=sorted(order.index(p) for p in changed)),
-                benefit=dict(facet='combined', tip=_tip(changes, best, one_goal), tip_source='code', **({'one_goal': best['goal']} if one_goal else {}),
+                benefit=dict(facet='cost' if keep else 'combined', tip=_tip(changes, best, one_goal, keep), tip_source='code', **({'one_goal': best['goal']} if one_goal else {}),
                              swap=[{'from': _old_food(c), 'to': _name(c)} for c in changes if c.get('candidate_label')],
                              metric={k: best[k] for k in ('grade_before', 'grade_after', 'points_gained', 'co2_change_pct', 'kcal_change')}))
 
 
-def adapt_active_recipe(recipe_id, region, allergens=(), diet=None, price_ok=None):
-    """Read-only, deterministic, no model calls."""
+def adapt_cheaper(recipe_id, region, allergens=(), diet=None, price_ok=None):
+    """Cheaper alone (mode `cost`): a swap that saves money and makes neither Nutri-Score nor CO2e worse."""
+    from .fallback import price_filter
+    return adapt_active_recipe(recipe_id, region, allergens, diet, price_ok or price_filter(recipe_id, region, 'cheaper'), keep=True)
+
+
+def adapt_active_recipe(recipe_id, region, allergens=(), diet=None, price_ok=None, keep=False):
+    """Read-only, deterministic, no model calls. keep: the `cost` mode, which needs the price limit."""
+    if keep and price_ok is None:
+        raise ValueError('keep needs price_ok')
+    row = _adapt(recipe_id, region, allergens, diet, price_ok, keep)
+    return dict(row, mode='cost') if keep else row
+
+
+def _adapt(recipe_id, region, allergens, diet, price_ok, keep):
     from recipe_wrangler.repositories import matching_store as store
     from recipe_wrangler.tools import fetch_recipe_info as fetch
 
@@ -156,10 +172,11 @@ def adapt_active_recipe(recipe_id, region, allergens=(), diet=None, price_ok=Non
     # two changes that each fit the price limit may not fit it together, so the whole set is judged again
     fits = None if price_ok is None else lambda changes: price_ok([_change(c) for c in changes])
     best = substitute(nutrition['candidate_pack'], green.get('candidates', []), evaluator['evaluate'], factors,
-                      {r['candidate_id']: r['v'] for r in records}, sl.label_factor_for, green['co2_total'], snapshot.serves or 1, price_ok=fits)
-    one_goal = best is None  # nothing improves both: fix the weak goal alone
-    best = best or substitute(nutrition['candidate_pack'], green.get('candidates', []), evaluator['evaluate'], factors,
-                              {r['candidate_id']: r['v'] for r in records}, sl.label_factor_for, green['co2_total'], snapshot.serves or 1, one_goal=True, price_ok=fits)
+                      {r['candidate_id']: r['v'] for r in records}, sl.label_factor_for, green['co2_total'], snapshot.serves or 1, price_ok=fits, keep=keep)
+    one_goal = best is None and not keep  # nothing improves both: fix the weak goal alone
+    if one_goal:
+        best = substitute(nutrition['candidate_pack'], green.get('candidates', []), evaluator['evaluate'], factors,
+                          {r['candidate_id']: r['v'] for r in records}, sl.label_factor_for, green['co2_total'], snapshot.serves or 1, one_goal=True, price_ok=fits)
     if best is None:
-        return _row(recipe_id, region, 'no_suggestion', 'no_option_for_both')
-    return build_row(recipe_id, region, title, texts, [STEP_NUMBER.sub('', s) for s in flat_steps(recipe.get('instructions'))], best, one_goal)
+        return _row(recipe_id, region, 'no_suggestion', 'no_cheaper_option' if keep else 'no_option_for_both')
+    return build_row(recipe_id, region, title, texts, [STEP_NUMBER.sub('', s) for s in flat_steps(recipe.get('instructions'))], best, one_goal, keep)

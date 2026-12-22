@@ -22,13 +22,15 @@ Mode = Literal[
 
 
 Goal = Literal["nutrition", "sustainability", "cost"]
-AdaptMode = Literal["nutrition", "sustainability", "combined", "cost"]
-GOAL_MODES = {frozenset(): "cost", frozenset({"nutrition"}): "nutrition", frozenset({"sustainability"}): "sustainability",
-              frozenset({"nutrition", "sustainability"}): "combined"}
+AdaptMode = Literal["nutrition", "sustainability", "combined", "cost", "nutrition_cost", "sustainability_cost"]
+GOAL_MODES = {frozenset({"nutrition"}): "nutrition", frozenset({"sustainability"}): "sustainability",
+              frozenset({"nutrition", "sustainability"}): "combined", frozenset({"cost"}): "cost", frozenset({"nutrition", "cost"}): "nutrition_cost",
+              frozenset({"sustainability", "cost"}): "sustainability_cost", frozenset({"nutrition", "sustainability", "cost"}): "combined"}
 
 
 def resolve_goals(goals, mode, cost, default_mode):
-    """(mode, cost) of a request. `goals` replaces `mode`; the cost goal means cost='cheaper', and alone it is the `cost` mode."""
+    """(mode, cost) of a request. `goals` replaces `mode`; the cost goal means cost='cheaper', and without all
+    three goals it has modes of its own, which never make the goal left out worse."""
     if goals is None:
         return mode or default_mode, cost
     if mode is not None:
@@ -39,7 +41,7 @@ def resolve_goals(goals, mode, cost, default_mode):
         if cost == "same":
             raise ValueError("the cost goal means cheaper, not cost=same")
         cost = "cheaper"
-    return GOAL_MODES[frozenset(set(goals) - {"cost"})], cost
+    return GOAL_MODES[frozenset(goals)], cost
 
 
 class EnhancementRequest(BaseModel):
@@ -67,7 +69,7 @@ class AnalysedRecipeRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     mode: AdaptMode | None = Field(None, description="Default `combined`. Not with `goals`.")
-    goals: list[Goal] | None = Field(None, description="What the user wants: nutrition, sustainability and/or cost (cheaper). Replaces `mode`; cost alone keeps nutrition and CO2e no worse.")
+    goals: list[Goal] | None = Field(None, description="What the user wants: nutrition, sustainability and/or cost (cheaper). Replaces `mode`; with cost, a goal left out does not get worse.")
     region: Region
     allergens: list[str] = Field(default_factory=list, description="User's allergens; no swap may contain them.")
     diet: Literal["vegan", "vegetarian", "pescatarian"] | None = None

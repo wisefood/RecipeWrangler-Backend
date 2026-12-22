@@ -39,7 +39,7 @@ def stored_adaptation(
     diet: Literal["vegan", "vegetarian", "pescatarian"] | None = Query(None, description="User's diet; no swap may break it."),
     cost: Literal["any", "same", "cheaper"] = Query("any", description="Cost limit per serving: 'same' allows a swap up to EUR 0.10 dearer, 'cheaper' needs one at least EUR 0.05 cheaper. Similar recipes are filtered by cost category."),
     time: Literal["any", "same", "faster"] = Query("any", description="Cooking time: 'same' drops swaps that cook longer, 'faster' swaps dried pulses for tinned or lists quicker recipes."),
-    goals: Annotated[list[Goal] | None, Query(description="What the user wants: nutrition, sustainability and/or cost (cheaper); repeat the parameter. Replaces `mode`. Cost alone is the `cost` mode: a cheaper swap that keeps nutrition and CO2e no worse.")] = None,
+    goals: Annotated[list[Goal] | None, Query(description="What the user wants: nutrition, sustainability and/or cost (cheaper); repeat the parameter. Replaces `mode`. With cost, the swap is cheaper and a goal left out (nutrition or CO2e) does not get worse.")] = None,
 ) -> dict:
     """The adaptation of a recipe for one mode and region, in the same shape for every mode: the stored row, or the home-region stored row
     marked with that region when this region has none. A request the engine must answer waits up to ADAPT_LIVE_WAIT_S (default 8 s) for

@@ -91,8 +91,8 @@ def stored_row(recipe_id, mode, region, client):
         row = _nutrition(recipe_id, region, client)
     elif mode == 'sustainability':
         row = _sustainability(recipe_id, region, client)
-    elif mode == 'cost':
-        row = combined_live.adapt_cheaper(recipe_id, region)
+    elif mode in combined_live.KEEP:
+        row = combined_live.adapt_cheaper(recipe_id, region, mode=mode)
     else:
         row = combined_live.adapt_active_recipe(recipe_id, region)
     if row.get('status') == 'failed':

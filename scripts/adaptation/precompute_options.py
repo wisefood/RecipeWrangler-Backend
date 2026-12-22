@@ -1,6 +1,6 @@
 """Store the answer for every cost and time option on each recipe_adaptations row (column answer_options).
 
-    uv run python scripts/adaptation/precompute_options.py compute DIR [--part I --parts N] [--limit N] [--mode M]   # code only, writes DIR/part*.jsonl; mode cost keeps only its cheaper:* options
+    uv run python scripts/adaptation/precompute_options.py compute DIR [--part I --parts N] [--limit N] [--mode M]   # code only, writes DIR/part*.jsonl; modes with cost in the name keep only their cheaper:* options
     uv run python scripts/adaptation/precompute_options.py review DIR --cap USD                          # LLM fits the steps to the new swaps
     uv run python scripts/adaptation/precompute_options.py save DIR                                      # writes Postgres
 
@@ -20,6 +20,7 @@ from sqlalchemy import text
 
 from recipe_wrangler.repositories.recipe_adaptations import set_options
 from recipe_wrangler.services.adaptation.adaptation_row import compute_adaptation_row
+from recipe_wrangler.services.adaptation.combined import KEEP
 from recipe_wrangler.utils.nutrition_postgres import get_engine
 
 OPTIONS = [(cost, time) for cost in ('any', 'same', 'cheaper') for time in ('any', 'same', 'faster') if (cost, time) != ('any', 'any')]
@@ -43,7 +44,7 @@ def compute(args):
         for n, (recipe_id, mode, region) in enumerate(todo, 1):
             try:  # a row is written only with all its options
                 answers = {f'{cost}:{time}': jsonable_encoder(compute_adaptation_row(recipe_id, mode, region, cost=cost, time=time, search=True))
-                           for cost, time in OPTIONS if mode != 'cost' or cost == 'cheaper'}  # Cheaper alone is always cheaper
+                           for cost, time in OPTIONS if mode not in KEEP or cost == 'cheaper'}
                 if any(a is None or a.get('status') in (None, 'pending', 'failed') for a in answers.values()):
                     raise ValueError('an option has no answer')
                 out.write(json.dumps({'recipe_id': recipe_id, 'mode': mode, 'region': region, 'options': answers}) + '\n')

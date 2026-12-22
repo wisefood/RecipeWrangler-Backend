@@ -1,10 +1,10 @@
-"""Store the Cheaper-alone rows (mode `cost`): `combined_live.adapt_cheaper` for every recipe that has a combined row, in all 4 regions.
+"""Store the rows of a mode with the Cheaper goal (--mode cost, nutrition_cost or sustainability_cost): `combined_live.adapt_cheaper` for every recipe that has a combined row, in all 4 regions.
 
-    uv run python scripts/adaptation/build_cost.py compute DIR [--part I --parts N] [--limit N]   # code only, writes DIR/part*.jsonl
-    uv run python scripts/adaptation/build_cost.py save DIR [--apply]                               # dry run unless --apply
+    uv run python scripts/adaptation/build_cost.py compute DIR --mode M [--part I --parts N] [--limit N]   # code only, writes DIR/part*.jsonl
+    uv run python scripts/adaptation/build_cost.py save DIR --mode M [--apply]                               # dry run unless --apply
 
-Then: precompute_answers.py --mode cost, review_steps.py --mode cost --cap USD, precompute_answers.py --mode cost,
-precompute_options.py compute|review|save DIR2 --mode cost. compute skips what DIR already holds, save overwrites the same keys."""
+Then: precompute_answers.py --mode M, review_steps.py --mode M --cap USD, precompute_answers.py --mode M,
+precompute_options.py compute|review|save DIR2 --mode M. compute skips what DIR already holds, save overwrites the same keys."""
 import argparse
 import glob
 import json
@@ -17,6 +17,7 @@ from pathlib import Path
 from fastapi.encoders import jsonable_encoder
 from sqlalchemy import text
 
+from recipe_wrangler.services.adaptation.combined import KEEP as MODES
 from recipe_wrangler.services.adaptation.combined_live import adapt_cheaper
 from recipe_wrangler.utils.nutrition_postgres import get_engine
 
@@ -24,7 +25,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'scripts' / 'sustainability'))
 logging.basicConfig(level=logging.CRITICAL)
 REGIONS = ('IE', 'HU', 'SI', 'EU')
-VERSION = '2026-12-21'
+VERSION = '2026-12-22'
 KEEP = ('recipe_id', 'mode', 'region', 'status', 'reason_code', 'original', 'adapted', 'swap', 'benefit', 'provenance')
 
 
@@ -44,7 +45,7 @@ def compute(args):
     with open(f'{args.folder}/part{args.part}.jsonl', 'a') as out:
         for n, (recipe_id, region) in enumerate(todo, 1):
             try:
-                row = adapt_cheaper(recipe_id, region)
+                row = adapt_cheaper(recipe_id, region, mode=args.mode)
                 if row.get('status') == 'failed':  # never store a run the engine could not complete
                     row = dict(row, status='not_scored', is_adapted=False)
                 out.write(json.dumps({'recipe_id': recipe_id, 'region': region, 'row': jsonable_encoder(row)}) + '\n')
@@ -63,7 +64,7 @@ def save(args):
     for rec in read(args.folder):
         rows[rec['recipe_id'], rec['region']] = dict({k: rec['row'].get(k) for k in KEEP}, version=VERSION)
     rows = list(rows.values())
-    assert all(r['mode'] == 'cost' and r['status'] in ('adapted', 'no_suggestion', 'not_scored') for r in rows), 'a row the table does not allow'
+    assert all(r['mode'] == args.mode and r['status'] in ('adapted', 'no_suggestion', 'not_scored') for r in rows), 'a row the table does not allow'
     assert all(all(r[k] for k in ('original', 'adapted', 'swap', 'benefit')) for r in rows if r['status'] == 'adapted')
     print(len(rows), 'rows', dict(sorted(Counter((r['region'], r['status']) for r in rows).items())))
     if args.apply:
@@ -77,6 +78,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('stage', choices=('compute', 'save'))
     ap.add_argument('folder')
+    ap.add_argument('--mode', required=True, choices=MODES)
     ap.add_argument('--part', type=int, default=0)
     ap.add_argument('--parts', type=int, default=1)
     ap.add_argument('--limit', type=int)

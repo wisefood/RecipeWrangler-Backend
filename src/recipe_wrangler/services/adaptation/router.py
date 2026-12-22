@@ -17,6 +17,7 @@ from .schemas import (
     SuggestionsRequest,
     SuggestionsResponse,
     EnhancementRequest,
+    SimulationRequest,
     SmallGainRequest,
 )
 from .service import generate_suggestions, simulate_swap
@@ -55,6 +56,49 @@ def enhance(payload: EnhancementRequest, recipe_id: str = Path(...)) -> dict:
     from .service import _region_to_source
     return enhance_active_recipe(recipe_id, _region_to_source(payload.region), mode=payload.mode,
         goal_nutrients=payload.goal_nutrients, constraints=payload.constraints, cost_country=payload.region)
+
+
+def _simulation(call):
+    from .simulate import SimulationError
+    try:
+        return call()
+    except SimulationError as error:
+        raise HTTPException(status_code=422 if error.reason.startswith('bad_') else 404, detail=error.detail()) from error
+
+
+@router.get("/{recipe_id}/simulate")
+def simulation_options(recipe_id: str = Path(...), region: Literal["IE", "HU", "SI", "EU"] = Query(...)) -> dict:
+    """/simulate start: the recipe's lines (main ingredient first, flags for the line that costs the most Nutri-Score points and the one
+    with the most CO2e) and the baseline nutrition and CO2e per serving. Deterministic, no model calls."""
+    from .simulate import options
+    return _simulation(lambda: options(recipe_id, region))
+
+
+@router.get("/{recipe_id}/simulate/foods")
+def simulation_foods(recipe_id: str = Path(...), region: Literal["IE", "HU", "SI", "EU"] = Query(...),
+                     position: int = Query(...), q: str = Query(""), limit: int = Query(30, ge=1, le=100),
+                     allergens: list[str] = Query([], description="User's allergens; foods with them are left out."),
+                     diet: Literal["vegan", "vegetarian", "pescatarian"] | None = Query(None)) -> dict:
+    """Foods that may replace the line at `position`, filtered by the words of `q`."""
+    from .simulate import foods
+    return _simulation(lambda: foods(recipe_id, region, position, q, limit, allergens, diet))
+
+
+@router.post("/{recipe_id}/simulate")
+def simulation(payload: SimulationRequest, recipe_id: str = Path(...)) -> dict:
+    """The user's own edits (swap, grams, remove): nutrition and CO2e per serving before and after, a cost verdict on the edited lines
+    (cheaper, same, dearer; null without prices) and allergen or diet warnings. Not a recommendation."""
+    from .simulate import simulate
+    return _simulation(lambda: simulate(recipe_id, payload.region, [e.model_dump() for e in payload.edits], payload.allergens, payload.diet))
+
+
+@router.post("/{recipe_id}/simulate/recipe")
+def simulation_recipe(payload: SimulationRequest, recipe_id: str = Path(...)) -> dict:
+    """"Show full recipe" after the user's edits: title, ingredient lines (`changed_lines` marks the edited ones), steps and the recipe's
+    time in minutes. The steps are rewritten live by a hosted model when they name a changed food (`steps_rewritten` true); otherwise,
+    or when the model is off, unavailable or its answer fails the checks, they are the original steps and `steps_reason` says why."""
+    from .simulate import full_recipe
+    return _simulation(lambda: full_recipe(recipe_id, payload.region, [e.model_dump() for e in payload.edits]))
 
 
 def nutrition_adaptation(payload: SmallGainRequest, recipe_id: str = Path(...)) -> dict:

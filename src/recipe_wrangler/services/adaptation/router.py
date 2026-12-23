@@ -65,9 +65,10 @@ def adapt_analysed_recipe(payload: AnalysedRecipeRequest) -> dict:
     409 `profile_outdated`: the food data changed since the analysis, call /profile again."""
     from .inline_recipe import AnalysisError, adapt
     try:
-        return adapt(payload)
+        row = adapt(payload)
     except AnalysisError as error:
         raise HTTPException(status_code=409 if error.reason == 'profile_outdated' else 422, detail=error.reason) from error
+    return dict(row, goals=payload.goals) if payload.goals else row
 
 
 @router.post("/{recipe_id}/adapt/enhance", response_model=EnhancementResponse)

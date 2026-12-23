@@ -113,6 +113,7 @@ def test_code_written_modes_and_goals(client, body, mode):
     row = ask(client, **body).json()
     assert row['status'] == 'adapted' and row['mode'] == mode and row['provenance']['text'] == 'code_line_only'
     assert Model.calls == ['ReviewOut'] and 'lamb' not in ' '.join([row['adapted']['title'], *row['adapted']['steps']]).lower()
+    assert row['goals'] == body.get('goals')
 
 
 @pytest.mark.parametrize('mode', ['nutrition', 'sustainability'])

@@ -68,7 +68,7 @@ def _sustainability_change(c, serves):
     values = c.get('to_values')
     if c.get('partial') or not values or any(values.get(k) is None for k in SCORE_NUTRIENTS):
         return None
-    return {c['position']: ([(c['weight_after_g'], values)], -c['saved_per_serving'] * serves)}  # the engine's own saving (edible weight for bone-in meat)
+    return {c['position']: ([(c['weight_after_g'], values)], -c['saved_per_serving'] * serves)}  # the engine's own saving
 
 
 def substitute(pack, sustainability_candidates, evaluate, lines, values_by_id, factor, co2_total, serves, need_co2=True, one_goal=False, price_ok=None, keep=None):

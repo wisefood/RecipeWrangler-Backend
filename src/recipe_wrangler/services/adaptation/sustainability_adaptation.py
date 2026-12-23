@@ -199,11 +199,17 @@ def adapt(case, snapshot, recipe, records, item_factor, label_factor, use_table=
     pool = pool if pool is not None else _pool(records, region, label_factor)
     hotspots, cands, rejected, rej_examples = [], [], {}, []
 
+    own_cf = {item.position: cf for item, _, cf, _ in items}
+
     def judge(item, w, cf, label, r, mass_factor, route, reason, partial=False, allow=(), edible=1.0):
         new_w = w * mass_factor
-        saved = w / 1000 * 0.5 * (cf - r['cf']) if partial else w / 1000 * cf * edible - new_w / 1000 * r['cf']  # edible: bone is not meat, so compare edible with edible  # partial: half the line stays, half becomes the target
+        # The reported saving is what leaves the recipe total (the line's own factor, its whole weight with the bone), as /simulate
+        # computes it. The floor keeps the conservative figure (lower factor, edible meat), so which swaps pass is unchanged.
+        floor = w / 1000 * 0.5 * (cf - r['cf']) if partial else w / 1000 * cf * edible - new_w / 1000 * r['cf']  # conservative: a mapping gap is no saving
+        cf = own_cf[item.position]
+        saved = w / 1000 * 0.5 * (cf - r['cf']) if partial else w / 1000 * cf - new_w / 1000 * r['cf']
         why = []
-        if saved < MIN_SHARE * total or saved / serves < MIN_PER_SERVING:
+        if floor < MIN_SHARE * total or floor / serves < MIN_PER_SERVING:
             why.append('below_co2_floor')
         if not partial:
             why += [p for p in role_problems(label, r['label'], lenient=True) + local_problems(label, r['label'], solid_fat) if p not in allow]

@@ -138,3 +138,31 @@ def test_price_limit_makes_the_engine_pick_another_target():
     assert {first, other} == {'chicken', 'turkey'}
     assert asked[0]['position'] == 1 and asked[0]['weight_after_g'] and asked[0]['half_lentils'] is False  # priced under the cook's name
     assert run(beef_recipe(), price_ok=lambda changes: False)['status'] == 'no_suggestion'
+
+
+def _saving(recipe, record_factor):
+    """(candidate, saving per serving by the /simulate rule) when the swapped record's own factor differs from the line's."""
+    case, snap, rec = recipe
+    out = sa.adapt(case, snap, rec, RECORDS, item, lambda label, cid=None: record_factor if label == snap.ingredients[0].composition.provenance['candidate']['document'] else CF.get(label))
+    if out['status'] != 'adapted':
+        return None, None
+    c = out['candidates'][0]
+    line = snap.ingredients[0]
+    own = CF[line.composition.provenance['candidate']['document']]
+    return c, (line.quantity.weight_g * own - c['weight_after_g'] * c['to_cf']) / 1000 / snap.serves
+
+
+def test_saving_uses_the_factor_of_the_recipe_line():
+    c, expected = _saving(beef_recipe(), 20.0)  # the record alone says 20, the recipe total counts the line at 28
+    assert c['from_cf'] == 28.0 and c['saved_per_serving'] == pytest.approx(expected, abs=1e-3)
+
+
+def test_saving_counts_the_whole_weight_of_bone_in_meat():
+    snap = NS(serves=4, ingredients=[ing(1, '800g beef short ribs, bone-in', 800, 'Beef, steak, raw'), ing(2, '200g rice', 200, 'Rice, white, raw')])
+    recipe = dict(recipe_id='r4', title='Braised ribs', region='irish'), snap, {'title': 'Braised ribs', 'instructions': ['Braise.']}
+    c, expected = _saving(recipe, 28.0)
+    assert c['edible_fraction'] and c['weight_after_g'] < 800 and c['saved_per_serving'] == pytest.approx(expected, abs=1e-3)
+
+
+def test_a_saving_that_is_only_a_factor_mismatch_is_still_refused():
+    assert _saving(beef_recipe(), 5.1) == (None, None)

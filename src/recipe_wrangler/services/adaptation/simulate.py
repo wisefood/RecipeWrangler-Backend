@@ -11,6 +11,7 @@ import json
 import logging
 import os
 import re
+import threading
 import time
 from collections import Counter
 from functools import lru_cache
@@ -547,9 +548,18 @@ def picks(line, swaps, foods):
     return out
 
 
-@lru_cache(maxsize=4)
+_USAGE_LOCK = threading.Lock()
+
+
 def usage(release_id):
-    """{candidate_id: number of recipes using it}."""
+    """{candidate_id: number of recipes using it}. One count at a time: it reads every stored profile run (minutes on a
+    cold production cache), so a request during the startup warmup waits for it instead of counting again."""
+    with _USAGE_LOCK:
+        return _usage(release_id)
+
+
+@lru_cache(maxsize=4)
+def _usage(release_id):
     from sqlalchemy import text
 
     from recipe_wrangler.utils.nutrition_postgres import get_engine

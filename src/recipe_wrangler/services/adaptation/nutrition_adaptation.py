@@ -181,6 +181,12 @@ def _allergens_in(texts):
     return frozenset(r['allergen'] for r in detect_allergen_evidence_from_names(list(texts)))
 
 
+def one_food(label):
+    """A database label names one food: 'Lamb, cutlet or leg' is not a choice between foods, but the shared detector reads 'or' as one
+    (right for a recipe line like 'butter or vegan spread') and then only says 'possible'. Never use it on recipe lines."""
+    return re.sub(r'\bor\b', 'and', label, flags=re.I)
+
+
 def restriction_problems(parts, line_texts, allergens=(), diet=None):
     """Hard safety gate: a change may not add an allergen the original recipe does not already contain, nor put a food that a
     diet excludes into a recipe that respected it. Detection is lexical, so an allergen that is only 'possible' on the new food
@@ -195,8 +201,8 @@ def restriction_problems(parts, line_texts, allergens=(), diet=None):
     for group in DIET_GROUPS:
         if any(_breaks_diet(t, group) for t in line_texts):
             continue  # the original recipe already breaks this diet
-        reasons += [f'{label}: not {group}' for label in new_foods if _breaks_diet(label, group)]
-    return reasons + [r for r in user_restriction_problems(new_foods, allergens, diet) + tag_problems(new_foods, allergens, diet) if r not in reasons]
+        reasons += [f'{label}: not {group}' for label in new_foods if _breaks_diet(one_food(label), group)]
+    return reasons + [r for r in user_restriction_problems([one_food(f) for f in new_foods], allergens, diet) + tag_problems(new_foods, allergens, diet) if r not in reasons]
 
 
 def score(values_total, mass, fvl, food_type):

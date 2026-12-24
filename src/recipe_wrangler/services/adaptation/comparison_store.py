@@ -252,6 +252,15 @@ def _without_rules(value):
     return value
 
 
+def _released_fill(release, collection, source, metric, value):
+    """A blank the matcher filled from another record of the same release: valid only when that record holds the saved value."""
+    for table in dict.fromkeys(("nutritional_ingredients_eu", collection)):
+        for row in matching_store.composition_records(release, table, native_id=source):
+            if value is not None and _same_number(value, _composition(row).values_per_100g.get(metric)):
+                return {"value": value, "source": source}
+    return None
+
+
 def load_active_snapshot(recipe_id: str, nutrition_source: NutritionSource, *,
                          allow_input_estimates: bool = False) -> ComparisonSnapshot:
     """Load an active run; opt-in production assumptions remain explicit proxies."""
@@ -309,8 +318,11 @@ def load_active_snapshot(recipe_id: str, nutrition_source: NutritionSource, *,
                     if _same_number(saved, native):
                         continue
                     fill = RECORD_FILLS.get(facts["native_id"], {}).get(metric)
+                    recorded = (detail.get("nutrients_filled") or {}).get(metric)
+                    if not fill and recorded and native is None and allow_input_estimates:
+                        fill = _released_fill(release, collection, recorded, metric, saved)
                     if (not allow_input_estimates or native is not None or not fill
-                            or (detail.get("nutrients_filled") or {}).get(metric) != fill["source"]
+                            or recorded != fill["source"]
                             or not _same_number(saved, fill["value"])):
                         raise ComparisonLoadError("saved_selection_source_mismatch", blocked=True)
                     composition.values_per_100g[metric] = saved

@@ -492,3 +492,22 @@ def test_label_state_reads_the_state_a_record_label_states():
     assert label_state('Chicken, wing quarter, casseroled, meat only') == 'cooked'
     assert label_state('Apples, cooking, baked with sugar, flesh only') == 'cooked'
     assert label_state('lettuce') is None and label_state('Salmon raw, smoked cooked') is None
+
+
+@pytest.mark.parametrize("released, accepted", [(0.8, True), (0.7, False), (None, False)])
+def test_a_blank_filled_from_another_released_record_is_accepted_only_with_its_value(database, monkeypatch, released, accepted):
+    active, source, *_ = database
+    detail = active["profile"]["details"][0]
+    detail["values_per_100g"]["fibre_g"] = 0.8
+    detail["nutrients_filled"] = {"fibre_g": "nevo:128"}
+    record = adapter._composition(source).model_copy(update={"values_per_100g": {"fibre_g": released}})
+    build = adapter._composition
+    monkeypatch.setattr(adapter, "_composition", lambda row: record if row == "nevo:128" else build(row))
+    plain = adapter.matching_store.composition_records
+    monkeypatch.setattr(adapter.matching_store, "composition_records",
+                        lambda release, table, **key: ["nevo:128"] if key == {"native_id": "nevo:128"} else plain(release, table, **key))
+    if accepted:
+        assert adapter.load_active_snapshot("recipe-1", "irish", allow_input_estimates=True).ingredients[0].composition.values_per_100g["fibre_g"] == 0.8
+    else:
+        with pytest.raises(adapter.ComparisonLoadError, match="saved_selection_source_mismatch"):
+            adapter.load_active_snapshot("recipe-1", "irish", allow_input_estimates=True)

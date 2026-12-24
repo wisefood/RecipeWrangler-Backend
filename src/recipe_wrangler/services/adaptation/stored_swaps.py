@@ -233,7 +233,7 @@ class _Hosted:
         config = _llm_config()
         with openai.OpenAI(base_url=config['base_url'], api_key=config['api_key'], timeout=TIMEOUT_S, max_retries=0) as client:
             response = client.chat.completions.create(model=MODEL, temperature=0.0, max_tokens=max_tokens, messages=messages,
-                                                      response_format={'type': 'json_object'}, extra_body={'reasoning': {'enabled': False}})
+                                                      response_format={'type': 'json_object'}, extra_body={'reasoning': {'enabled': False}, 'provider': {'ignore': ['cloudflare']}})  # it answers JSON mode with broken JSON (7 of 7, 22 Dec)
         usage = response.usage
         logger.info('swap review %s: %s prompt, %s completion tokens', self.case,
                     getattr(usage, 'prompt_tokens', None), getattr(usage, 'completion_tokens', None))

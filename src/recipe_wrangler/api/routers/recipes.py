@@ -5,8 +5,10 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
@@ -25,13 +27,23 @@ from recipe_wrangler.api.exceptions import (
     InternalError,
     InvalidError,
     NotFoundError,
+    ServiceUnavailableError,
 )
 from recipe_wrangler.api.config import get_settings
 from recipe_wrangler.utils.line_allergens import extra_line_evidence
 from recipe_wrangler.utils.http_pool import get_http_session, post_query_with_retry
 
 from recipe_wrangler.api.activity import report_search
-from recipe_wrangler.api.identity import Caller, get_caller, redact
+from recipe_wrangler.api.guards import PROFILE_GATE, charge_model_calls
+from recipe_wrangler.api.identity import (
+    Caller,
+    as_caller,
+    get_caller,
+    redact,
+    require_admin,
+    require_editor,
+    require_privileged,
+)
 from recipe_wrangler.catalog.sources import (
     canonical_course_type,
     ground_truth_nutrition_sources,
@@ -109,12 +121,36 @@ from recipe_wrangler.tools.recipe_profiling_chain import (
 
 _PROFILE_TIMEOUT_SECONDS = 25.0
 
+# Structured profiling runs (create, substitute) get their own small pool. A
+# run that outlives the timeout cannot be stopped, only abandoned, so it keeps
+# its worker until it ends; the semaphore counts those too, and once every
+# slot is held by a run nobody waits for any more, the next caller is told the
+# service is busy instead of stacking another abandoned thread.
+_PROFILE_RUN_SLOTS = max(1, int(os.getenv("RW_PROFILE_RUN_SLOTS", "4")))
+_PROFILE_RUN_SEMAPHORE = threading.BoundedSemaphore(_PROFILE_RUN_SLOTS)
+_PROFILE_RUN_POOL = ThreadPoolExecutor(
+    max_workers=_PROFILE_RUN_SLOTS, thread_name_prefix="profile-run"
+)
 
-async def _invoke_profile_with_timeout(payload: dict[str, Any]) -> dict[str, Any]:
-    return await asyncio.wait_for(
-        asyncio.to_thread(Recipe_Profiling_Chain_Structured.invoke, payload),
-        timeout=_PROFILE_TIMEOUT_SECONDS,
-    )
+
+def _invoke_profile_with_timeout(payload: dict[str, Any]) -> dict[str, Any]:
+    """Run the structured profiling chain with a deadline. Call from a worker thread."""
+    if not _PROFILE_RUN_SEMAPHORE.acquire(blocking=False):
+        raise ServiceUnavailableError(
+            detail="Recipe profiling is busy. Try again shortly.",
+            retry_after=10,
+            extra={"title": "ProfilingBusy"},
+        )
+    try:
+        future = _PROFILE_RUN_POOL.submit(Recipe_Profiling_Chain_Structured.invoke, payload)
+    except BaseException:
+        _PROFILE_RUN_SEMAPHORE.release()
+        raise
+    future.add_done_callback(lambda _f: _PROFILE_RUN_SEMAPHORE.release())
+    try:
+        return future.result(timeout=_PROFILE_TIMEOUT_SECONDS)
+    except FutureTimeout:
+        raise TimeoutError(f"profiling did not finish within {_PROFILE_TIMEOUT_SECONDS:.0f}s") from None
 
 from ..dependencies import get_recipe_constraint_extractor
 from recipe_wrangler.schemas import (
@@ -1257,7 +1293,13 @@ def get_recipe(
         default=False,
         description="Console/admin: also resolve disabled (soft-deleted) recipes.",
     ),
+    caller: Caller = Depends(get_caller),
 ) -> RecipeDetailResponse | RecipeCardResponse:
+    if include_disabled:
+        # Withdrawn recipes are for the console. wisefood-api already gates
+        # this flag; checking it here too means a caller that skips the
+        # gateway cannot read them either.
+        require_privileged(as_caller(caller), "Withdrawn recipes are visible to the console only.")
     # Console reads of potentially-disabled recipes bypass the cache entirely —
     # public cache entries must never be populated from an include_disabled read.
     detail_cache_variant = _recipe_response_cache_variant(region, slim)
@@ -1369,9 +1411,12 @@ def get_recipe(
     # must not suppress generation of the requested one. The profiling chain is
     # far too slow to block a GET, so it runs in a background thread.
     profiling_status = None
+    live_profile_skipped = False
     if preferred_nutrition_source and preferred_trace is None:
-        if _schedule_live_profile_job(resolved_recipe_id, recipe, region or "IE"):
+        scheduled = _schedule_live_profile_job(resolved_recipe_id, recipe, region or "IE")
+        if scheduled:
             profiling_status = "pending"
+        live_profile_skipped = scheduled is None
 
     if not nutrition and isinstance(stored_trace, dict):
         trace_totals = _as_dict(stored_trace.get("total_nutrients"))
@@ -1559,30 +1604,36 @@ def get_recipe(
 
     response = RecipeDetailResponse(**payload)
     # A pending-profile response must not be cached: the background job
-    # invalidates on completion, and a cached "pending" would outlive it.
-    if not include_disabled and profiling_status != "pending":
+    # invalidates on completion, and a cached "pending" would outlive it. One
+    # that could not schedule its job (queue full) must not be cached either,
+    # or the next view would never try again.
+    if not include_disabled and profiling_status != "pending" and not live_profile_skipped:
         _cache_recipe_response(recipe_id, resolved_recipe_id, detail_cache_variant, response)
     return response
 
 
 def _resolve_profile_recipe_id(payload: dict[str, Any], profile_result: dict[str, Any]) -> str | None:
-    explicit = _as_id(payload.get("recipe_id"))
-    if explicit:
-        return explicit
+    """The recipe a profile is saved over: only ever the one the caller named.
 
-    title = str(profile_result.get("title") or "").strip()
-    if not title:
-        return None
-    try:
-        return _catalog_recipe_id_by_title(title)
-    except Exception:
-        return None
+    It used to fall back to looking the recipe up by the title the LLM parsed
+    out of the pasted text, which let anyone who could post a recipe whose
+    title matched a catalogue recipe overwrite that recipe's nutrition
+    (RW-1). The title is attacker-controlled and the parse is a model's guess,
+    so neither decides what gets written.
+    """
+    _ = profile_result  # kept in the signature for callers; deliberately unused
+    return _as_id(payload.get("recipe_id"))
 
 
-def _persist_profile_trace_best_effort(payload: dict[str, Any], profile_result: dict[str, Any]) -> tuple[bool, str | None]:
+def _persist_profile_trace_best_effort(
+    payload: dict[str, Any],
+    profile_result: dict[str, Any],
+    *,
+    persisted_by: str | None = None,
+) -> tuple[bool, str | None]:
     recipe_id = _resolve_profile_recipe_id(payload, profile_result)
     if not recipe_id:
-        return False, "Could not resolve recipe_id for trace persistence."
+        return False, "persist_trace_needs_recipe_id"
 
     totals = profile_result.get("profiling_totals")
     profile_pipeline_version = _profile_meta()
@@ -1614,7 +1665,13 @@ def _persist_profile_trace_best_effort(payload: dict[str, Any], profile_result: 
         "total_sustainability_per_serving": profile_result.get("total_sustainability_per_serving"),
         "sustainability_per_kg": profile_result.get("sustainability_per_kg"),
         "sustainability_profiling_details": profile_result.get("sustainability_profiling_details"),
-        "trace": profile_result,
+        # Who saved it, inside the archival trace (no schema change): a
+        # profile written over a catalogue recipe has to be attributable.
+        "trace": (
+            {**profile_result, "persisted_by": persisted_by}
+            if persisted_by and isinstance(profile_result, dict)
+            else profile_result
+        ),
         "pipeline_version": profile_pipeline_version,
         "computed_at": datetime.now(timezone.utc).isoformat(),
     }
@@ -1627,13 +1684,39 @@ def _persist_profile_trace_best_effort(payload: dict[str, Any], profile_result: 
 # selected region, no matter how many identical GETs race on it.
 _LIVE_PROFILE_JOBS: set[str] = set()
 _LIVE_PROFILE_JOBS_LOCK = threading.Lock()
+_LIVE_PROFILE_POOL: ThreadPoolExecutor | None = None
 
 
-def _schedule_live_profile_job(recipe_id: str, recipe: dict[str, Any], region: str) -> bool:
+def _live_profile_workers() -> int:
+    return max(1, int(os.getenv("RW_LIVE_PROFILE_WORKERS", "2")))
+
+
+def _live_profile_max_jobs() -> int:
+    """Jobs queued or running at once. A GET past this does not schedule one."""
+    return max(1, int(os.getenv("RW_LIVE_PROFILE_MAX_JOBS", "16")))
+
+
+def _live_profile_pool() -> ThreadPoolExecutor:
+    """One small pool for every live profile (call with the jobs lock held).
+
+    It used to be a new OS thread per recipe and region, each profiling and
+    writing Postgres and Elasticsearch, so a crawler paging through the
+    catalogue with ``?region=`` could start thousands of them from GETs.
+    """
+    global _LIVE_PROFILE_POOL
+    if _LIVE_PROFILE_POOL is None:
+        _LIVE_PROFILE_POOL = ThreadPoolExecutor(
+            max_workers=_live_profile_workers(), thread_name_prefix="live-profile"
+        )
+    return _LIVE_PROFILE_POOL
+
+
+def _schedule_live_profile_job(recipe_id: str, recipe: dict[str, Any], region: str) -> bool | None:
     """Queue background profiling for a recipe with no stored trace.
 
-    Returns True when a job is already running or was just scheduled, False
-    when the recipe has nothing to profile.
+    True: a job for this recipe and region is queued or running. False: the
+    recipe has nothing to profile. None: the queue is full, so nothing was
+    scheduled; a later view of the recipe tries again.
     """
     if not (recipe.get("ingredients") or []):
         return False
@@ -1642,18 +1725,17 @@ def _schedule_live_profile_job(recipe_id: str, recipe: dict[str, Any], region: s
     with _LIVE_PROFILE_JOBS_LOCK:
         if key in _LIVE_PROFILE_JOBS:
             return True
+        if len(_LIVE_PROFILE_JOBS) >= _live_profile_max_jobs():
+            logger.info("live profiling queue full; not scheduling %s", key)
+            return None
         _LIVE_PROFILE_JOBS.add(key)
-    try:
-        threading.Thread(
-            target=_run_live_profile_job,
-            args=(str(recipe_id), dict(recipe), selected_region, key),
-            name=f"live-profile-{recipe_id}-{selected_region.lower()}",
-            daemon=True,
-        ).start()
-    except Exception:
-        with _LIVE_PROFILE_JOBS_LOCK:
+        try:
+            _live_profile_pool().submit(
+                _run_live_profile_job, str(recipe_id), dict(recipe), selected_region, key
+            )
+        except Exception:
             _LIVE_PROFILE_JOBS.discard(key)
-        raise
+            raise
     return True
 
 
@@ -2054,6 +2136,9 @@ async def recipe_search(
 ) -> dict[str, Any]:
     """Interpret a recipe question and retrieve matching recipes."""
 
+    caller = as_caller(caller)
+    if payload.include_disabled:
+        require_privileged(caller, "Withdrawn recipes are visible to the console only.")
     question = str(payload.question or "").strip()
     exclude_allergens = payload.exclude_allergens if isinstance(payload.exclude_allergens, list) else []
     # Page size for the random-landing and fallback paths (the request model
@@ -2073,6 +2158,8 @@ async def recipe_search(
     constraints: dict[str, Any] = {}
     extract_seconds = 0.0
     if question:
+        # One extractor call per question: counted against the model budget.
+        charge_model_calls(caller, 1, feature="recipe_search")
         extractor = await run_in_threadpool(get_recipe_constraint_extractor)
         extract_started = time.perf_counter()
         try:
@@ -2455,6 +2542,8 @@ def param_search(
 ) -> dict[str, Any]:
     """Run deterministic parameter-based recipe search and return results."""
 
+    if payload.include_disabled:
+        require_privileged(as_caller(caller), "Withdrawn recipes are visible to the console only.")
     param_started = time.perf_counter()
     try:
         es_out = search_recipes_es(
@@ -2521,8 +2610,23 @@ def param_search(
 )
 async def recipe_profile(
     payload: RecipeProfileRequest,
+    caller: Caller = Depends(get_caller),
 ) -> Any:
-    """Execute recipe profiling on raw recipe text."""
+    """Execute recipe profiling on raw recipe text.
+
+    The work (an LLM parse, weight estimation, profiling, an annotation call)
+    is blocking and takes seconds to minutes, so it runs in the threadpool:
+    on the event loop it froze every other request, /health included. At
+    most ``RW_PROFILE_CONCURRENCY`` run at once; the next gets a 429.
+    """
+    caller = as_caller(caller)
+    units = 1 + (1 if payload.annotate and not payload.parse_only else 0)
+    charge_model_calls(caller, units, feature="recipe_profile")
+    with PROFILE_GATE.slot():
+        return await run_in_threadpool(_recipe_profile_sync, payload, caller)
+
+
+def _recipe_profile_sync(payload: RecipeProfileRequest, caller: Caller) -> Any:
     raw_recipe = str(payload.raw_recipe or "").strip()
     region = str(payload.region or "IE").strip().upper()
     trusted_serves = payload.serves
@@ -2588,17 +2692,11 @@ async def recipe_profile(
             extra={"title": "ProfilingPipelineError"},
         )
 
-    payload_dict = payload.model_dump()
-    persist_trace = bool(payload.persist_trace)
-    if bool(persist_trace):
-        try:
-            persisted, warning = _persist_profile_trace_best_effort(payload_dict, profile_result)
-            if warning:
-                profile_result["profiling_trace_warning"] = warning
-            profile_result["profiling_trace_persisted"] = bool(persisted)
-        except Exception as exc:  # noqa: BLE001
-            profile_result["profiling_trace_persisted"] = False
-            profile_result["profiling_trace_warning"] = f"Failed to persist trace: {exc}"
+    if payload.persist_trace:
+        persisted, warning = _persist_profile_if_allowed(payload, profile_result, caller)
+        profile_result["profiling_trace_persisted"] = persisted
+        if warning:
+            profile_result["profiling_trace_warning"] = warning
 
     profile_names = [
         str(name).strip()
@@ -2626,13 +2724,49 @@ async def recipe_profile(
             )
             profile_result.update({f: values.get(f, []) for f in annotation.MODEL_FACETS})
             profile_result["annotation_confidence"] = confidence
-        except Exception as exc:  # noqa: BLE001
-            profile_result["annotations_warning"] = f"Annotation failed: {exc}"
+        except Exception:  # noqa: BLE001
+            # A reason code, not the exception text: provider errors carry
+            # request bodies and hosts (RW-12). The detail goes to the log.
+            logger.warning("annotation failed for a profiled recipe", exc_info=True)
+            profile_result["annotations_warning"] = "Annotation failed."
 
     # Return the full chain output so clients can access all parsed/profiling fields.
     # Strip top-level None values — they represent unset pipeline state, not meaningful nulls.
     profile_result = {k: v for k, v in profile_result.items() if v is not None}
     return {"message": "Success", **profile_result}
+
+
+def _persist_profile_if_allowed(
+    payload: RecipeProfileRequest, profile_result: dict[str, Any], caller: Caller
+) -> tuple[bool, str | None]:
+    """Save a /profile result over a catalogue recipe, only when that is safe.
+
+    It takes an editor (admin or expert, from the verified identity) *and* an
+    explicit ``recipe_id`` naming a recipe that exists. Anyone else's
+    ``persist_trace`` is ignored and the analysis is returned unsaved: the
+    flag reaches here from the public gateway schema, and a user's pasted
+    text must never replace the numbers every other user sees (RW-1).
+
+    Returns (persisted, reason code or None).
+    """
+    if not caller.is_editor:
+        logger.warning("persist_trace ignored: the caller is not an editor")
+        return False, "persist_trace_not_allowed"
+    recipe_id = _as_id(payload.recipe_id)
+    if not recipe_id:
+        return False, "persist_trace_needs_recipe_id"
+    try:
+        if _catalog_recipe_by_id(recipe_id, include_disabled=True) is None:
+            return False, "persist_trace_unknown_recipe"
+        persisted, warning = _persist_profile_trace_best_effort(
+            {"recipe_id": recipe_id}, profile_result, persisted_by=caller.sub
+        )
+    except Exception:  # noqa: BLE001
+        logger.warning("persisting a profile over %s failed", recipe_id, exc_info=True)
+        return False, "persist_trace_failed"
+    if persisted:
+        logger.info("profile saved over catalogue recipe %s by an editor", recipe_id)
+    return bool(persisted), warning
 
 
 # ---------------------------------------------------------------------------
@@ -2644,7 +2778,13 @@ async def recipe_profile(
     tags=["recipes"],
     summary="Preview structured recipe data from a public URL",
 )
-async def recipe_url_preview(payload: RecipeUrlRequest) -> dict[str, Any]:
+async def recipe_url_preview(
+    payload: RecipeUrlRequest, caller: Caller = Depends(get_caller)
+) -> dict[str, Any]:
+    # An editor tool: it fetches somebody else's page on request, which is
+    # not something an anonymous caller inside the cluster should be able to
+    # point anywhere it likes. wisefood-api does not route to it.
+    require_editor(as_caller(caller), "Importing from a URL needs an admin or expert.")
     from recipe_wrangler.utils.recipe_url import RecipeUrlError, fetch_recipe_from_url
 
     try:
@@ -2664,7 +2804,8 @@ async def recipe_url_preview(payload: RecipeUrlRequest) -> dict[str, Any]:
 async def recipe_url_import(
     payload: RecipeUrlRequest, caller: Caller = Depends(get_caller)
 ) -> RecipeCreateResponse:
-    draft = await recipe_url_preview(payload)
+    caller = require_editor(as_caller(caller), "Importing from a URL needs an admin or expert.")
+    draft = await recipe_url_preview(payload, caller)
     missing = list(draft.get("missing_required_fields") or [])
     if missing:
         raise DataError(
@@ -2742,6 +2883,17 @@ def recipe_scale(payload: RecipeScaleRequest) -> RecipeScaleResponse:
 async def recipe_create(
     payload: RecipeCreateRequest, caller: Caller = Depends(get_caller)
 ) -> RecipeCreateResponse:
+    """Create a recipe (editors only); the blocking work runs in the threadpool.
+
+    Kept a coroutine because the URL import and the source-import pipeline
+    await it; the body is :func:`_recipe_create_sync`.
+    """
+    caller = require_editor(as_caller(caller), "Creating a recipe needs an admin or expert.")
+    charge_model_calls(caller, 1, feature="recipe_create_annotation")
+    return await run_in_threadpool(_recipe_create_sync, payload, caller)
+
+
+def _recipe_create_sync(payload: RecipeCreateRequest, caller: Caller) -> RecipeCreateResponse:
     """Create a new recipe from structured fields.
 
     1. Splits raw ingredient strings into names + measurements.
@@ -2794,7 +2946,7 @@ async def recipe_create(
     else:
         # --- Nutrition profiling ---
         try:
-            profile_result = await _invoke_profile_with_timeout({
+            profile_result = _invoke_profile_with_timeout({
                 "title": payload.title,
                 "ingredient_names": ingredient_names,
                 "measurements": measurements,
@@ -3001,6 +3153,14 @@ async def recipe_substitute(
     recipe_id: str,
     payload: RecipeSubstituteRequest,
 ) -> RecipeSubstituteResponse:
+    """Substitute an ingredient; the blocking work runs in the threadpool."""
+    return await run_in_threadpool(_recipe_substitute_sync, recipe_id, payload)
+
+
+def _recipe_substitute_sync(
+    recipe_id: str,
+    payload: RecipeSubstituteRequest,
+) -> RecipeSubstituteResponse:
     """Find the best substitute for an ingredient in a recipe and re-profile the result.
 
     Lookup order for substitutes:
@@ -3067,9 +3227,8 @@ async def recipe_substitute(
     serves = float(recipe.get("serves") or 1)
     total_time = recipe.get("duration")
 
-    profile_error: str | None = None
     try:
-        profile_result = await _invoke_profile_with_timeout({
+        profile_result = _invoke_profile_with_timeout({
             "title": recipe.get("title") or "",
             "ingredient_names": modified_ingredient_names,
             "measurements": modified_measurements,
@@ -3087,8 +3246,10 @@ async def recipe_substitute(
 
         # Strip top-level None values (unset pipeline state)
         profile_result = {k: v for k, v in profile_result.items() if v is not None}
-    except Exception as exc:
-        profile_error = str(exc)
+    except Exception:
+        # A reason code, never str(exc): that carried SQL, hosts and provider
+        # bodies to the client (RW-12). The detail goes to the log.
+        logger.warning("re-profiling after a substitution failed for %s", recipe_id, exc_info=True)
         profile_result = {
             "status": "profiling_unavailable",
             "region": region,
@@ -3096,7 +3257,7 @@ async def recipe_substitute(
             "serves": serves,
             "modified_ingredients": modified_ingredient_names,
             "measurements": modified_measurements,
-            "error": profile_error,
+            "error": "profiling_unavailable",
         }
 
     return RecipeSubstituteResponse(
@@ -3114,7 +3275,15 @@ async def recipe_substitute(
     tags=["recipes"],
     summary="Update mutable recipe fields across owner and search stores",
 )
-async def recipe_update(recipe_id: str, payload: RecipeUpdateRequest) -> RecipeUpdateResponse:
+async def recipe_update(
+    recipe_id: str, payload: RecipeUpdateRequest, caller: Caller = Depends(get_caller)
+) -> RecipeUpdateResponse:
+    """Patch a recipe (editors only); the blocking work runs in the threadpool."""
+    require_editor(as_caller(caller), "Editing a recipe needs an admin or expert.")
+    return await run_in_threadpool(_recipe_update_sync, recipe_id, payload)
+
+
+def _recipe_update_sync(recipe_id: str, payload: RecipeUpdateRequest) -> RecipeUpdateResponse:
     """Patch mutable fields on an existing recipe.
 
     - **Neo4j**: updates the supplied owner fields on the Recipe node.
@@ -3217,6 +3386,9 @@ async def recipe_update(recipe_id: str, payload: RecipeUpdateRequest) -> RecipeU
 
 _STATUS_RESPONSE_ID_CAP = 1000
 
+#: What ``confirm`` must say before an unconstrained disable-by-query runs.
+UNFILTERED_DISABLE_CONFIRMATION = "disable-every-recipe"
+
 
 def _es_status_indices() -> tuple[str, list[str]]:
     """Return the single live recipe-catalog alias."""
@@ -3264,11 +3436,14 @@ def _apply_recipe_status(
     tags=["recipes"],
     summary="Bulk disable (soft-delete) recipes by explicit IDs",
 )
-def recipes_bulk_disable(payload: RecipeBulkStatusRequest) -> RecipeStatusResponse:
+def recipes_bulk_disable(
+    payload: RecipeBulkStatusRequest, caller: Caller = Depends(get_caller)
+) -> RecipeStatusResponse:
     """Disable every listed recipe so it is never served to any consumer.
 
     Reversible via the enable endpoints; recipe data is retained everywhere.
     """
+    require_editor(as_caller(caller), "Withdrawing recipes needs an admin or expert.")
     response = _apply_recipe_status(payload.recipe_ids, STATUS_DISABLED, payload.reason)
     if response.updated == 0:
         raise NotFoundError(detail="No recipes matched the provided IDs")
@@ -3281,7 +3456,10 @@ def recipes_bulk_disable(payload: RecipeBulkStatusRequest) -> RecipeStatusRespon
     tags=["recipes"],
     summary="Bulk re-enable previously disabled recipes by explicit IDs",
 )
-def recipes_bulk_enable(payload: RecipeBulkStatusRequest) -> RecipeStatusResponse:
+def recipes_bulk_enable(
+    payload: RecipeBulkStatusRequest, caller: Caller = Depends(get_caller)
+) -> RecipeStatusResponse:
+    require_editor(as_caller(caller), "Restoring recipes needs an admin or expert.")
     response = _apply_recipe_status(payload.recipe_ids, STATUS_ACTIVE, None)
     if response.updated == 0:
         raise NotFoundError(detail="No recipes matched the provided IDs")
@@ -3328,20 +3506,37 @@ def _run_status_job(recipe_ids: list[str], status: str, reason: str | None) -> N
 def recipes_disable_by_query(
     payload: RecipeDisableByQueryRequest,
     background_tasks: BackgroundTasks,
+    caller: Caller = Depends(get_caller),
 ) -> RecipeStatusResponse:
     """Resolve the matching ID set via the param_search WHERE clause, then
     disable in the background. Returns 202 immediately with the matched count
     (`requested`); `updated` is always 0 here — poll param_search counts to
     watch progress. Large sets would otherwise outlive the gateway timeout.
+
+    An unconstrained query withdraws the whole corpus. That takes an admin
+    (not an expert), ``allow_unfiltered=true`` *and* ``confirm`` set to
+    ``UNFILTERED_DISABLE_CONFIRMATION``: one request from anywhere used to be
+    enough (RW-2).
     """
     from recipe_wrangler.tools.param_search import _build_where_clause, _has_no_constraints
 
-    filters = RecipeSearchFilters(**payload.model_dump(exclude={"reason", "allow_unfiltered"}))
-    if _has_no_constraints(filters) and not payload.allow_unfiltered:
-        raise InvalidError(
-            "Refusing an unconstrained disable-by-query (it would disable every "
-            "recipe). Pass allow_unfiltered=true if that is really intended."
-        )
+    caller = require_editor(as_caller(caller), "Withdrawing recipes needs an admin or expert.")
+    filters = RecipeSearchFilters(
+        **payload.model_dump(exclude={"reason", "allow_unfiltered", "confirm"})
+    )
+    if _has_no_constraints(filters):
+        if not payload.allow_unfiltered:
+            raise InvalidError(
+                "Refusing an unconstrained disable-by-query (it would disable every "
+                "recipe). Pass allow_unfiltered=true if that is really intended."
+            )
+        require_admin(caller, "Withdrawing every recipe needs an admin.")
+        if payload.confirm != UNFILTERED_DISABLE_CONFIRMATION:
+            raise InvalidError(
+                "Withdrawing every recipe also needs confirm="
+                f"{UNFILTERED_DISABLE_CONFIRMATION!r}."
+            )
+        logger.warning("unfiltered disable-by-query requested by an admin")
 
     where_clause, params = _build_where_clause(filters)
     try:
@@ -3373,7 +3568,12 @@ def recipes_disable_by_query(
     tags=["recipes"],
     summary="Disable (soft-delete) a single recipe",
 )
-def recipe_disable(recipe_id: str, payload: RecipeDisableRequest | None = None) -> RecipeStatusResponse:
+def recipe_disable(
+    recipe_id: str,
+    payload: RecipeDisableRequest | None = None,
+    caller: Caller = Depends(get_caller),
+) -> RecipeStatusResponse:
+    require_editor(as_caller(caller), "Withdrawing a recipe needs an admin or expert.")
     response = _apply_recipe_status([recipe_id], STATUS_DISABLED, payload.reason if payload else None)
     if response.updated == 0:
         raise NotFoundError(detail=f"Recipe {recipe_id} not found")
@@ -3386,7 +3586,8 @@ def recipe_disable(recipe_id: str, payload: RecipeDisableRequest | None = None) 
     tags=["recipes"],
     summary="Re-enable a previously disabled recipe",
 )
-def recipe_enable(recipe_id: str) -> RecipeStatusResponse:
+def recipe_enable(recipe_id: str, caller: Caller = Depends(get_caller)) -> RecipeStatusResponse:
+    require_editor(as_caller(caller), "Restoring a recipe needs an admin or expert.")
     response = _apply_recipe_status([recipe_id], STATUS_ACTIVE, None)
     if response.updated == 0:
         raise NotFoundError(detail=f"Recipe {recipe_id} not found")

@@ -82,16 +82,24 @@ async def run_import(
         status="running", stage="discovering", dry_run=dry_run,
         started_by=started_by,
     )
-    runs.save(state)
+    await asyncio.to_thread(runs.save, state)
 
     try:
         found = await asyncio.to_thread(
             discovery.discover, location,
             include=include, exclude=exclude, limit=limit)
     except Exception as exc:  # noqa: BLE001
+        # The exception type only: its text can carry hosts, URLs and
+        # response bodies, and run state is shown in the console (RW-12).
+        logger.warning("source import %s: discovery failed", run_id, exc_info=True)
         state.status = "failed"
-        state.error = f"{type(exc).__name__}: {exc}"[:400]
-        runs.save(state, finished=True)
+        # RecipeUrlError messages are this service's own sentences ("Recipe
+        # host could not be resolved"); anything else shows only its type.
+        state.error = (
+            str(exc)[:400] if isinstance(exc, RecipeUrlError)
+            else f"discovery failed ({type(exc).__name__})"
+        )
+        await asyncio.to_thread(runs.save, state, finished=True)
         return state.__dict__
 
     state.discovered = len(found.urls)
@@ -100,14 +108,14 @@ async def run_import(
         "truncated": found.truncated, "documents": found.sources[:10],
     }
     state.stage = "reading"
-    runs.save(state)
+    await asyncio.to_thread(runs.save, state)
 
     if not found.urls:
         state.status = "failed"
         state.error = (
             f"{found.kind} held {found.considered} URLs and none matched. "
             f"Check the include pattern, or point at a sitemap that lists recipes.")
-        runs.save(state, finished=True)
+        await asyncio.to_thread(runs.save, state, finished=True)
         return state.__dict__
 
     robots = _robots() if respect_robots else None
@@ -152,20 +160,20 @@ async def run_import(
             except Exception as exc:  # noqa: BLE001 — one page is not the import
                 logger.warning("source import: %s failed", url, exc_info=True)
                 state.failed += 1
-                key = f"{type(exc).__name__}: {exc}"[:80]
+                key = f"profiling failed ({type(exc).__name__})"
                 reasons[key] = reasons.get(key, 0) + 1
 
         state.detail["reasons"] = dict(
             sorted(reasons.items(), key=lambda kv: -kv[1])[:10])
         state.detail["samples"] = samples
         if index % FLUSH_EVERY == 0:
-            runs.save(state)
+            await asyncio.to_thread(runs.save, state)
         if delay:
             await asyncio.sleep(delay)
 
     state.status = "succeeded"
     state.stage = "done"
-    runs.save(state, finished=True)
+    await asyncio.to_thread(runs.save, state, finished=True)
     return state.__dict__
 
 
@@ -200,12 +208,26 @@ def _default_create(started_by: str | None):
     return create
 
 
+_CAPACITY_MESSAGE = (
+    f"{MAX_CONCURRENT_RUNS} source imports are already running, which is "
+    f"the limit. Each one is profiling recipes, and that is the expensive "
+    f"part of this service.")
+
+
 def check_capacity() -> None:
+    """A cheap early refusal; `claim_run` is the check that actually holds."""
     if runs.active_count() >= MAX_CONCURRENT_RUNS:
-        raise ImportRefused(
-            f"{MAX_CONCURRENT_RUNS} source imports are already running, which is "
-            f"the limit. Each one is profiling recipes, and that is the expensive "
-            f"part of this service.")
+        raise ImportRefused(_CAPACITY_MESSAGE)
+
+
+def claim_run(state: "runs.RunState") -> None:
+    """Record a new run, refusing atomically when the limit is reached.
+
+    `check_capacity()` followed by `runs.create()` let two concurrent starts
+    both see one free slot (RW-14).
+    """
+    if not runs.create_if_capacity(state, MAX_CONCURRENT_RUNS):
+        raise ImportRefused(_CAPACITY_MESSAGE)
 
 
 def resolve_source(slug: str | None):

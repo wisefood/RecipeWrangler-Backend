@@ -2630,8 +2630,8 @@ async def recipe_profile(
     """
     caller = as_caller(caller)
     units = 1 + (1 if payload.annotate and not payload.parse_only else 0)
-    charge_model_calls(caller, units, feature="recipe_profile")
-    with PROFILE_GATE.slot():
+    with PROFILE_GATE.slot():  # refused when busy, before any budget is charged
+        charge_model_calls(caller, units, feature="recipe_profile")
         return await run_in_threadpool(_recipe_profile_sync, payload, caller)
 
 

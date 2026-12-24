@@ -150,7 +150,7 @@ def caller_from_assertion(header_value: str | None, secret: str) -> Caller:
     caller can be, so reads keep working through a secret mismatch while every
     write is refused. The reason is kept so the refusal can say why.
     """
-    if not header_value:
+    if not isinstance(header_value, str) or not header_value:
         return ANONYMOUS
     try:
         identity = assertion.verify(header_value, secret)

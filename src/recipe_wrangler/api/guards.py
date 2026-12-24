@@ -199,6 +199,27 @@ def charge_model_calls(caller, units: int = 1, *, feature: str) -> None:
     MODEL_BUDGET.check(key, units, feature=feature)
 
 
+async def wait_for_model_budget(key: str, units: int = 1, *, feature: str, max_wait: float = 600.0) -> None:
+    """Batch work (a source import) waits for budget instead of failing.
+
+    Interactive callers get a 429 at once; a batch run sleeps until its share
+    frees up, so it yields to people instead of competing with them.
+    """
+    import asyncio
+
+    waited = 0.0
+    while True:
+        try:
+            MODEL_BUDGET.check(key, units, feature=feature)
+            return
+        except RateLimitError as exc:
+            pause = float(exc.headers.get("Retry-After", "5") or 5)
+            if waited + pause > max_wait:
+                raise
+            await asyncio.sleep(pause)
+            waited += pause
+
+
 #: One /profile run is the heaviest request this service has: an LLM parse,
 #: weight estimation, profiling against the composition tables, an annotation
 #: call. Four at a time keeps the threadpool free for everything else.

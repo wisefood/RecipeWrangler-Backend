@@ -7,12 +7,10 @@ indexes Elasticsearch — turns each one into a recipe. None of that is new.
 What is new is that the three are connected, so importing a source is a
 request rather than a script somebody writes.
 
-Async rather than threaded, deliberately. `recipe_create` is a coroutine and
-the profiling underneath it reaches Postgres, Neo4j and Elasticsearch through
-the application's own clients; running it from a worker thread would mean a
-second event loop touching connections that belong to the first. The blocking
-parts — fetching pages — go to a thread instead, which is the direction that
-is safe.
+The run itself is a coroutine on the event loop; every blocking part —
+fetching pages, saving progress, and the create-and-profile chain, which is
+plain synchronous code against Postgres, Neo4j and Elasticsearch — goes to a
+worker thread, so a running import never stalls other requests.
 """
 
 from __future__ import annotations
@@ -184,14 +182,22 @@ def _default_create(started_by: str | None):
     be exercised without the API: every test below passes its own
     `create_recipe`, and this is only what production uses.
     """
+    from starlette.concurrency import run_in_threadpool
+
+    from recipe_wrangler.api.guards import wait_for_model_budget
     from recipe_wrangler.api.identity import Caller
-    from recipe_wrangler.api.routers.recipes import recipe_create
+    from recipe_wrangler.api.routers.recipes import _recipe_create_sync
     from recipe_wrangler.schemas.models import RecipeCreateRequest
 
     caller = Caller(sub=started_by, roles=frozenset({"admin"}))
 
     async def create(recipe: dict[str, Any], region: str):
-        return await recipe_create(
+        # Each recipe is annotated by the model: an import draws on its own
+        # share of the model budget and waits for it, so a 5,000-URL run
+        # cannot use up the quota interactive search and analysis need.
+        await wait_for_model_budget(f"ingest:{started_by or 'anonymous'}", 1, feature="ingest_annotation")
+        return await run_in_threadpool(
+            _recipe_create_sync,
             RecipeCreateRequest(
                 title=recipe["title"],
                 ingredients=recipe["ingredients"],

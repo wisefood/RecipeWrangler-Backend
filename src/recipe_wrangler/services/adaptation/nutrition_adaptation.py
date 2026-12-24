@@ -7,7 +7,9 @@ Deterministic: no model calls, no writes. Gates follow the owner's 12 Nov 2026 d
 import itertools
 import json
 import math
+import os
 import re
+import threading
 from functools import lru_cache
 from collections import Counter
 from fractions import Fraction
@@ -1338,22 +1340,33 @@ def ingredient_lines(result, snapshot):
 
 # ---- live entry point (read-only) ----
 _RECORDS: dict[str, list] = {}
+_RECORDS_LOCK = threading.Lock()
+# The load reads every record's annotation (~560 MB compressed in production). With a cold cache on the production volume
+# it took over 60 s, and the startup warmups and a first request each ran it at once, so all of them timed out.
+RECORDS_TIMEOUT_S = int(os.getenv('ADAPT_RECORDS_TIMEOUT_S', '300'))
 
 
 def release_records(release_id: str) -> list[dict]:
-    """All released composition records (label, dataset, per-100 g values), cached per process."""
+    """All released composition records (label, dataset, per-100 g values), cached per process. One load at a time:
+    concurrent callers wait for it instead of running the query again."""
     if release_id not in _RECORDS:
-        from sqlalchemy import text
-        from recipe_wrangler.utils.nutrition_postgres import get_engine
-        with get_engine().connect() as connection, connection.begin():
-            connection.execute(text('SET TRANSACTION READ ONLY'))
-            connection.execute(text("SET LOCAL statement_timeout='60s'"))
-            rows = connection.execute(text("""select collection, candidate_id, candidate->>'document' as label,
-                annotation->'source'->>'dataset' as dataset, annotation->'values_per_100g' as v, annotation->'text_annotation'->'facets' as f
-                from matching_compositions c join matching_releases r using (release_id)
-                where release_id=:r and r.status='ready'"""), {'r': release_id}).mappings().all()
-        _RECORDS[release_id] = [dict(r) for r in rows]
+        with _RECORDS_LOCK:
+            if release_id not in _RECORDS:
+                _RECORDS[release_id] = _load_release_records(release_id)
     return _RECORDS[release_id]
+
+
+def _load_release_records(release_id: str) -> list[dict]:
+    from sqlalchemy import text
+    from recipe_wrangler.utils.nutrition_postgres import get_engine
+    with get_engine().connect() as connection, connection.begin():
+        connection.execute(text('SET TRANSACTION READ ONLY'))
+        connection.execute(text(f"SET LOCAL statement_timeout='{RECORDS_TIMEOUT_S}s'"))
+        rows = connection.execute(text("""select collection, candidate_id, candidate->>'document' as label,
+            annotation->'source'->>'dataset' as dataset, annotation->'values_per_100g' as v, annotation->'text_annotation'->'facets' as f
+            from matching_compositions c join matching_releases r using (release_id)
+            where release_id=:r and r.status='ready'"""), {'r': release_id}).mappings().all()
+    return [dict(r) for r in rows]
 
 
 def _memo(cache, key, compute):

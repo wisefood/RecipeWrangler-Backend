@@ -404,7 +404,7 @@ def _plan_card(recipe: dict[str, Any]) -> dict[str, Any]:
     if recipe_id:
         recipe["adaptation"] = {
             "suggestions_endpoint": f"/api/v1/recipes/{recipe_id}/adaptations",
-            "modes": ["nutrition", "sustainability", "combined"],
+            "modes": ["nutrition", "sustainability", "combined", "cost", "nutrition_cost", "sustainability_cost"],
         }
     return recipe
 

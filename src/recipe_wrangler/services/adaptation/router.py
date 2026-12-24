@@ -6,20 +6,23 @@ standalone development runs.
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Path, Query
 
 from .schemas import (
     AdaptationResponse,
+    AdaptMode,
     AnalysedRecipeRequest,
     SimulateRequest,
     SimulateResponse,
     SuggestionsRequest,
     SuggestionsResponse,
     EnhancementRequest,
+    Goal,
     SimulationRequest,
     SmallGainRequest,
+    resolve_goals,
 )
 from .service import generate_suggestions, simulate_swap
 from .enhancement_response import EnhancementResponse
@@ -31,23 +34,28 @@ router = APIRouter(prefix="/api/v1/recipes", tags=["adaptation"])
 @router.get("/{recipe_id}/adaptations", response_model=AdaptationResponse)
 def stored_adaptation(
     recipe_id: str = Path(..., description="Recipe ID as stored in PostgreSQL profile."),
-    mode: Literal["sustainability", "nutrition", "combined"] = Query("sustainability"),
+    mode: Annotated[AdaptMode | None, Query(description="Default `sustainability`. Not with `goals`.")] = None,
     region: Literal["IE", "HU", "SI", "EU"] = Query(..., description="Region of the adaptation."),
     allergens: list[str] = Query([], description="User's allergens; no swap may contain them."),
     diet: Literal["vegan", "vegetarian", "pescatarian"] | None = Query(None, description="User's diet; no swap may break it."),
     cost: Literal["any", "same", "cheaper"] = Query("any", description="Cost limit per serving: 'same' allows a swap up to EUR 0.10 dearer, 'cheaper' needs one at least EUR 0.05 cheaper. Similar recipes are filtered by cost category."),
     time: Literal["any", "same", "faster"] = Query("any", description="Cooking time: 'same' drops swaps that cook longer, 'faster' swaps dried pulses for tinned or lists quicker recipes."),
+    goals: Annotated[list[Goal] | None, Query(description="What the user wants: nutrition, sustainability and/or cost (cheaper); repeat the parameter. Replaces `mode`. With cost, the swap is cheaper and a goal left out (nutrition or CO2e) does not get worse.")] = None,
 ) -> dict:
     """The adaptation of a recipe for one mode and region, in the same shape for every mode: the stored row, or the home-region stored row
     marked with that region when this region has none. A request the engine must answer waits up to ADAPT_LIVE_WAIT_S (default 8 s) for
     it, then answers `pending` while the run goes on (live_jobs) — poll again for the result. Restricted nutrition checks
     the stored swap. With no usable swap, `alternatives` lists similar recipes that do better on the mode's goal under the same options."""
     from .adaptation_row import adaptation_row
+    try:
+        mode, cost = resolve_goals(goals, mode, cost, "sustainability")
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
     row = adaptation_row(recipe_id, mode, region, allergens, diet, background=True,
                          cost=cost, time=time)
     if row is None:
         raise HTTPException(status_code=404, detail=f"No {mode} adaptation for recipe {recipe_id} in region {region}.")
-    return row
+    return dict(row, goals=goals) if goals else row
 
 
 @router.post("/adapt", response_model=AdaptationResponse)
@@ -57,9 +65,10 @@ def adapt_analysed_recipe(payload: AnalysedRecipeRequest) -> dict:
     409 `profile_outdated`: the food data changed since the analysis, call /profile again."""
     from .inline_recipe import AnalysisError, adapt
     try:
-        return adapt(payload)
+        row = adapt(payload)
     except AnalysisError as error:
         raise HTTPException(status_code=409 if error.reason == 'profile_outdated' else 422, detail=error.reason) from error
+    return dict(row, goals=payload.goals) if payload.goals else row
 
 
 @router.post("/{recipe_id}/adapt/enhance", response_model=EnhancementResponse)

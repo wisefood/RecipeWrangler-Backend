@@ -1,6 +1,6 @@
 """Store the answer for every cost and time option on each recipe_adaptations row (column answer_options).
 
-    uv run python scripts/adaptation/precompute_options.py compute DIR [--part I --parts N] [--limit N]   # code only, writes DIR/part*.jsonl
+    uv run python scripts/adaptation/precompute_options.py compute DIR [--part I --parts N] [--limit N] [--mode M]   # code only, writes DIR/part*.jsonl; modes with cost in the name keep only their cheaper:* options
     uv run python scripts/adaptation/precompute_options.py review DIR --cap USD                          # LLM fits the steps to the new swaps
     uv run python scripts/adaptation/precompute_options.py save DIR                                      # writes Postgres
 
@@ -20,6 +20,7 @@ from sqlalchemy import text
 
 from recipe_wrangler.repositories.recipe_adaptations import set_options
 from recipe_wrangler.services.adaptation.adaptation_row import compute_adaptation_row
+from recipe_wrangler.services.adaptation.combined import KEEP
 from recipe_wrangler.utils.nutrition_postgres import get_engine
 
 OPTIONS = [(cost, time) for cost in ('any', 'same', 'cheaper') for time in ('any', 'same', 'faster') if (cost, time) != ('any', 'any')]
@@ -34,7 +35,8 @@ def read(folder):
 
 def compute(args):
     with get_engine().connect() as c:
-        rows = c.execute(text('SELECT recipe_id, mode, region FROM recipe_adaptations WHERE answer IS NOT NULL ORDER BY mode, recipe_id, region')).all()
+        rows = c.execute(text('SELECT recipe_id, mode, region FROM recipe_adaptations WHERE answer IS NOT NULL AND (CAST(:m AS text) IS NULL OR mode = :m) ORDER BY mode, recipe_id, region'),
+                         {'m': args.mode}).all()
     done = {(r['recipe_id'], r['mode'], r['region']) for r in read(args.folder)}
     todo = [r for r in rows if zlib.crc32(r.recipe_id.encode()) % args.parts == args.part and tuple(r) not in done][:args.limit]
     failed = 0
@@ -42,7 +44,7 @@ def compute(args):
         for n, (recipe_id, mode, region) in enumerate(todo, 1):
             try:  # a row is written only with all its options
                 answers = {f'{cost}:{time}': jsonable_encoder(compute_adaptation_row(recipe_id, mode, region, cost=cost, time=time, search=True))
-                           for cost, time in OPTIONS}
+                           for cost, time in OPTIONS if mode not in KEEP or cost == 'cheaper'}
                 if any(a is None or a.get('status') in (None, 'pending', 'failed') for a in answers.values()):
                     raise ValueError('an option has no answer')
                 out.write(json.dumps({'recipe_id': recipe_id, 'mode': mode, 'region': region, 'options': answers}) + '\n')
@@ -138,6 +140,7 @@ def main():
     ap.add_argument('--parts', type=int, default=1)
     ap.add_argument('--limit', type=int)
     ap.add_argument('--cap', default='0.20')
+    ap.add_argument('--mode')
     args = ap.parse_args()
     Path(args.folder).mkdir(parents=True, exist_ok=True)
     {'compute': compute, 'review': review, 'save': save}[args.stage](args)

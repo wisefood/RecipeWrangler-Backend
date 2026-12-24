@@ -46,9 +46,8 @@ def test_no_suggestion_row_carries_the_reason_sentence(monkeypatch):
     assert body["is_adapted"] is False and body["reason_code"] == "no_lower_impact_option" and "lower-impact" in body["reason"]
 
 
-def test_cost_and_time_are_no_longer_modes():
-    for mode in ("cost", "time"):
-        assert client.get("/api/v1/recipes/r1/adaptations", params={"region": "IE", "mode": mode}).status_code == 422
+def test_time_is_not_a_mode():
+    assert client.get("/api/v1/recipes/r1/adaptations", params={"region": "IE", "mode": "time"}).status_code == 422
 
 
 def test_missing_region_answers_from_the_home_region_row_marked_with_it(monkeypatch):

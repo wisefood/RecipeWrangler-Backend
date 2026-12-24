@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, List, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .models import ComparisonConstraints
 
@@ -19,6 +19,29 @@ Mode = Literal[
     "vegan",
     "vegetarian",
 ]
+
+
+Goal = Literal["nutrition", "sustainability", "cost"]
+AdaptMode = Literal["nutrition", "sustainability", "combined", "cost", "nutrition_cost", "sustainability_cost"]
+GOAL_MODES = {frozenset({"nutrition"}): "nutrition", frozenset({"sustainability"}): "sustainability",
+              frozenset({"nutrition", "sustainability"}): "combined", frozenset({"cost"}): "cost", frozenset({"nutrition", "cost"}): "nutrition_cost",
+              frozenset({"sustainability", "cost"}): "sustainability_cost", frozenset({"nutrition", "sustainability", "cost"}): "combined"}
+
+
+def resolve_goals(goals, mode, cost, default_mode):
+    """(mode, cost) of a request. `goals` replaces `mode`; the cost goal means cost='cheaper', and without all
+    three goals it has modes of its own, which never make the goal left out worse."""
+    if goals is None:
+        return mode or default_mode, cost
+    if mode is not None:
+        raise ValueError("send goals or mode, not both")
+    if not goals:
+        raise ValueError("goals is empty")
+    if "cost" in goals:
+        if cost == "same":
+            raise ValueError("the cost goal means cheaper, not cost=same")
+        cost = "cheaper"
+    return GOAL_MODES[frozenset(goals)], cost
 
 
 class EnhancementRequest(BaseModel):
@@ -45,13 +68,19 @@ class AnalysedRecipeRequest(BaseModel):
     """Adaptation of a recipe we do not store: the caller sends back the /profile response it got for it."""
 
     model_config = ConfigDict(extra="forbid")
-    mode: Literal["nutrition", "sustainability", "combined"] = "combined"
+    mode: AdaptMode | None = Field(None, description="Default `combined`. Not with `goals`.")
+    goals: list[Goal] | None = Field(None, description="What the user wants: nutrition, sustainability and/or cost (cheaper). Replaces `mode`; with cost, a goal left out does not get worse.")
     region: Region
     allergens: list[str] = Field(default_factory=list, description="User's allergens; no swap may contain them.")
     diet: Literal["vegan", "vegetarian", "pescatarian"] | None = None
     cost: Literal["any", "same", "cheaper"] = "any"
     time: Literal["any", "same", "faster"] = "any"
     analysis: dict = Field(..., description="The unchanged response of POST /api/v1/recipes/profile, for the same region.")
+
+    @model_validator(mode="after")
+    def _resolve(self):
+        self.mode, self.cost = resolve_goals(self.goals, self.mode, self.cost, "combined")
+        return self
 
 
 class SimulationEdit(BaseModel):
@@ -318,7 +347,8 @@ class AdaptationResponse(BaseModel):
 
     model_config = ConfigDict(extra="allow")
     recipe_id: str
-    mode: Literal["nutrition", "sustainability", "combined"]
+    mode: AdaptMode
+    goals: list[Goal] | None = Field(None, description="The goals of the request, when it sent them.")
     region: Region
     version: str
     status: Literal["adapted", "no_suggestion", "not_scored", "not_suitable_for_user", "pending"]

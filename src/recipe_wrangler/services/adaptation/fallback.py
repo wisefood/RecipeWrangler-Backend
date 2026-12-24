@@ -7,7 +7,7 @@ from recipe_wrangler.pricing.cost_calculator import calculate_recipe_cost_profil
 from recipe_wrangler.pricing.recipe_cost_categories import load_recipe_cost_calibration
 from recipe_wrangler.tools import es_recipe_search as es
 
-from .combined import MAX_EXTRA_KCAL, MIN_CO2_CUT, MIN_POINTS
+from .combined import KEEP, MAX_EXTRA_KCAL, MIN_CO2_CUT, MIN_POINTS
 from .dish_type import dish_type, same_type
 
 
@@ -212,11 +212,12 @@ def similar_recipes(recipe_id, doc, mode, region, allergens=(), diet=None, cost=
     `time='same'` keeps its duration or less, `time='faster'` needs less (none when the original's duration is unknown)."""
     region_code, region = region.upper(), es._resolve_region(region)
     points, co2 = f'nutri_points_{region}', 'sust_per_serving'
-    goals = {'nutrition': (points,), 'sustainability': (co2,), 'combined': (points, co2)}[mode]
+    goals = {'nutrition': (points,), 'sustainability': (co2,), 'combined': (points, co2), **{m: (points, co2) for m in KEEP}}[mode]
     words = dish_words(doc.get('title') or '')
     if not words or any(doc.get(g) is None for g in goals):
         return []
-    better = [{'range': {g: {'lte': doc[g] - MIN_POINTS if g == points else doc[g] * (1 - MIN_CO2_CUT)}}} for g in goals]
+    keep = {g for g, least in zip((points, co2), KEEP.get(mode, ())) if not least}  # a goal the user did not pick: no worse, not better
+    better = [{'range': {g: {'lte': doc[g] if g in keep else doc[g] - MIN_POINTS if g == points else doc[g] * (1 - MIN_CO2_CUT)}}} for g in goals]
     body = es.build_es_query(es.RecipeSearchConstraints(
         exclude_allergens=list(allergens), diet_tags=[diet] if diet else [],
         region=region, limit=100))
@@ -238,7 +239,7 @@ def similar_recipes(recipe_id, doc, mode, region, allergens=(), diet=None, cost=
             return []
         query['filter'].append({'terms': {'cost_category': list(allowed)}})
     found = _same_dish(doc, [h['_source'] for h in _search(body)])
-    if mode == 'combined':
+    if mode == 'combined' or mode in KEEP:
         found = _within_calories(recipe_id, region_code, found)
     if not found:
         return []
@@ -255,7 +256,7 @@ NOTE_MIN_CHANGE = 0.15
 def _note(doc, before, alt, region, mode):
     """One sentence, written in code from the stored numbers, on why this similar recipe is better than the original."""
     parts = []
-    if mode in ('nutrition', 'combined'):
+    if mode in ('nutrition', 'combined', 'nutrition_cost'):
         grade, grade_alt = doc.get(f'nutri_score_{region}'), alt.get(f'nutri_score_{region}')
         if grade and grade_alt:
             parts.append(f'Nutri-Score {grade} to {grade_alt}' if grade != grade_alt else f'Also Nutri-Score {grade_alt}')
@@ -268,7 +269,9 @@ def _note(doc, before, alt, region, mode):
                     changes.append((change, f'about {round(ratio)} times the {name}' if good > 0 and ratio >= 2.5
                                     else f"{round(change * 100)}% {'more' if good > 0 else 'less'} {name}"))
         parts += [text for _, text in sorted(changes, reverse=True)[:2]]
-    if mode in ('sustainability', 'combined') and doc.get('sust_per_serving') and alt.get('sust_per_serving') is not None:
+    if mode in KEEP and doc.get('cost_category') and alt.get('cost_category'):
+        parts.append(f"Lower cost category ({doc['cost_category']} to {alt['cost_category']})")
+    if mode in ('sustainability', 'combined', 'sustainability_cost') and doc.get('sust_per_serving') and alt.get('sust_per_serving') is not None:
         cut = 1 - alt['sust_per_serving'] / doc['sust_per_serving']
         if cut > 0:
             parts.append(f'Reduces CO2e by {round(cut * 100)}% per serving ({alt["sust_per_serving"]:.2f} vs {doc["sust_per_serving"]:.2f} kg)')

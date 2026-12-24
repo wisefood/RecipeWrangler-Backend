@@ -2,18 +2,22 @@
 
 MIN_POINTS, MIN_CO2_CUT, MAX_EXTRA_KCAL = 3, 0.10, 100
 MIN_GAIN_POINTS = 1  # a swap must improve the Nutri-Score by at least this many points (owner, 9 Dec: both goals must get better; similar recipes keep MIN_POINTS)
+# Modes with the Cheaper goal, except all three goals together: (points a swap must gain, share of CO2e it must cut). 0 means no worse.
+KEEP = {'cost': (0, 0), 'nutrition_cost': (MIN_GAIN_POINTS, 0), 'sustainability_cost': (0, MIN_CO2_CUT)}
 SCORE_NUTRIENTS = ('energy_kcal', 'sugar_g', 'saturated_fat_g', 'sodium_mg', 'protein_g', 'fibre_g')  # a missing one would count as zero
 
 
-def passes(letter_before, letter_after, points_before, points_after, co2_before, co2_after, kcal_before, kcal_after, need_co2=True):
-    """CO2e and energy are per serving. A missing value never counts as an improvement."""
-    if letter_after > letter_before or points_before - points_after < MIN_GAIN_POINTS:
+def passes(letter_before, letter_after, points_before, points_after, co2_before, co2_after, kcal_before, kcal_after, need_co2=True, keep=None):
+    """CO2e and energy are per serving. A missing value never counts as an improvement.
+    keep: a mode of KEEP; a goal the user did not pick only may not get worse (owner, 21 and 22 Dec)."""
+    min_points, min_cut = KEEP[keep] if keep else (MIN_GAIN_POINTS, MIN_CO2_CUT)
+    if letter_after > letter_before or points_before - points_after < min_points:
         return False
     if kcal_before is None or kcal_after is None or kcal_after > kcal_before + MAX_EXTRA_KCAL:
         return False
     if not need_co2:
         return True
-    return bool(co2_before) and co2_after is not None and co2_after <= (1 - MIN_CO2_CUT) * co2_before + 1e-9
+    return bool(co2_before) and co2_after is not None and co2_after <= (1 - min_cut) * co2_before + 1e-9
 
 
 def passes_one_goal(letter_before, letter_after, points_before, points_after, co2_before, co2_after, kcal_before, kcal_after):
@@ -64,15 +68,16 @@ def _sustainability_change(c, serves):
     values = c.get('to_values')
     if c.get('partial') or not values or any(values.get(k) is None for k in SCORE_NUTRIENTS):
         return None
-    return {c['position']: ([(c['weight_after_g'], values)], -c['saved_per_serving'] * serves)}  # the engine's own saving (edible weight for bone-in meat)
+    return {c['position']: ([(c['weight_after_g'], values)], -c['saved_per_serving'] * serves)}  # the engine's own saving
 
 
-def substitute(pack, sustainability_candidates, evaluate, lines, values_by_id, factor, co2_total, serves, need_co2=True, one_goal=False, price_ok=None):
+def substitute(pack, sustainability_candidates, evaluate, lines, values_by_id, factor, co2_total, serves, need_co2=True, one_goal=False, price_ok=None, keep=None):
     """The best change to the recipe itself, or None. Singles from both engines, then one nutrition plus one sustainability change.
 
     pack: adapt_snapshot()['candidate_pack']; sustainability_candidates: sa.adapt()['candidates']; evaluate: make_evaluator()['evaluate'];
     lines: {position: (weight_g, kg CO2e per kg or None)}; factor(label, candidate_id) -> kg CO2e per kg or None; co2_total: recipe kg CO2e or None.
-    one_goal: the rule of `passes_one_goal`; the choice is the biggest gain on the weak goal ('goal' in the result says which)."""
+    one_goal: the rule of `passes_one_goal`; the choice is the biggest gain on the weak goal ('goal' in the result says which).
+    keep: a mode of KEEP, for the rule of `passes`."""
     nutrition, green = [], []
     for option in pack:
         edits = [_nutrition_change(p, values_by_id, lines, factor) for p in option['changes']]
@@ -92,7 +97,7 @@ def substitute(pack, sustainability_candidates, evaluate, lines, values_by_id, f
         co2_after = None if co2_total is None or any(d is None for d in deltas) else co2_total + sum(deltas)
         before, after = r['before_per_serving'].get('energy_kcal'), r['after_per_serving'].get('energy_kcal')
         args = (r['grade_before'][-1], r['grade_after'][-1], r['score_before'], r['score_after'], co2_total, co2_after, before, after)
-        if not (passes_one_goal(*args) if one_goal else passes(*args, need_co2)):
+        if not (passes_one_goal(*args) if one_goal else passes(*args, need_co2, keep)):
             continue
         cut = (co2_total - co2_after) / co2_total if co2_total and co2_after is not None else None
         passing.append(dict(id=name, n_changes=len(changes), points_gained=r['score_before'] - r['score_after'], co2_cut=cut if need_co2 else 0,

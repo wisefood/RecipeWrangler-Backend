@@ -41,6 +41,19 @@ class SmallGainRequest(BaseModel):
     diet: Literal["vegan", "vegetarian", "pescatarian"] | None = Field(None, description="User's diet; no swap may break it.")
 
 
+class AnalysedRecipeRequest(BaseModel):
+    """Adaptation of a recipe we do not store: the caller sends back the /profile response it got for it."""
+
+    model_config = ConfigDict(extra="forbid")
+    mode: Literal["nutrition", "sustainability", "combined"] = "combined"
+    region: Region
+    allergens: list[str] = Field(default_factory=list, description="User's allergens; no swap may contain them.")
+    diet: Literal["vegan", "vegetarian", "pescatarian"] | None = None
+    cost: Literal["any", "same", "cheaper"] = "any"
+    time: Literal["any", "same", "faster"] = "any"
+    analysis: dict = Field(..., description="The unchanged response of POST /api/v1/recipes/profile, for the same region.")
+
+
 class SimulationEdit(BaseModel):
     model_config = ConfigDict(extra="forbid")
     position: int

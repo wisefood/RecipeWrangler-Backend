@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
+from functools import lru_cache
 from typing import Literal
 
 from recipe_wrangler.tools.nutrition_completeness import EU, METRICS, REGIONAL, completeness, contribution
@@ -531,6 +532,12 @@ def nutrition_basis(snapshot: ComparisonSnapshot) -> Literal["selected_state_inp
 # ---- formerly restriction_evidence.py ----
 
 def composition_restriction_evidence(name: str) -> tuple[dict, dict]:
+    allergens, consumers = _restriction_evidence(name)
+    return dict(allergens), dict(consumers)
+
+
+@lru_cache(maxsize=65536)  # word rules on a food's label: same answer for every recipe
+def _restriction_evidence(name: str) -> tuple[dict, dict]:
     """Retain attributed diet properties and uncertain lexical allergen findings."""
     from recipe_wrangler.repositories.neo4j_recipes import detect_allergen_evidence_from_names
 

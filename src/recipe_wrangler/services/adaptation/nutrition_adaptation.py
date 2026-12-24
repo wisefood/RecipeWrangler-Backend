@@ -1215,16 +1215,45 @@ def rewrite(change):
     return f'{line}  →  use **{name}**', None
 
 
+# table names that go "food, kind": said the other way round ('Oil, rapeseed' -> 'rapeseed oil')
+INVERTED = {'sausages', 'oil', 'flour', 'rice', 'pasta', 'bread', 'bread rolls', 'cheese', 'syrup', 'ham', 'stock cube', 'bacon rashers', 'lentil'}
+# 'reduced fat' and the like go in front of the food
+QUALIFIER = re.compile(r'\b(?:reduced|low|half)[ -](?:fat|salt|sodium|sugar|lactose)(?: and (?:reduced|low)[ -](?:salt|sugar))?\b|\bfat[ -]free\b', re.I)
+# a whole part of the label that also goes in front, in the order a cook says them
+DESCRIBES = ['cooked', 'unsalted', 'light', 'lean', 'skimmed', 'brown', 'wholemeal', 'wholewheat', 'wholegrain', 'diced']
+
 def cook_name(label):
-    """A composition-table label as a cook would say it: 'Beef, mince, raw, extra lean' -> 'beef mince, extra lean'."""
-    parts = [p.strip() for p in re.sub(r'\([^)]*\)', '', label or '').split(',')]
+    """A composition-table label as a cook would say it: 'Sausages, pork, reduced fat, raw' -> 'reduced-fat pork sausages'."""
+    text = re.sub(r'\([^)]*\)|,?\s*average of .*$|\blosalt\b', '', label or '', flags=re.I)
+    text = re.sub(r'^milk skimmed$', 'skimmed milk', text.strip(), flags=re.I)
+    text = re.sub(r'^vegetables mixed ([\w-]+)', r'mixed \1 vegetables', text, flags=re.I)
+    text = re.sub(r'\b(reduced|low) (salt|sugar) and (salt|sugar)\b', r'\1 \2 and \1 \3', text, flags=re.I)
+    text = re.sub(r'^couscous grain\b', 'couscous', text, flags=re.I)
+    found = [m.lower() for m in QUALIFIER.findall(text) if 'virtually' not in text.lower()]
+    front = [', '.join(re.sub(r'\b(reduced|low|half|fat) (?=fat|salt|sodium|sugar|lactose|free)', r'\1-', q) for q in found)] if found else []
+    if found:
+        text = QUALIFIER.sub('', text)
+    parts = [p.strip() for p in text.split(',')]
     parts = [p for p in parts if p and not re.fullmatch(r'(raw|uncooked|average|plain|retail|prepacked|unspecified|fresh|\d.*%.*)', p, re.I)]
+    front += sorted((p.lower() for p in parts[1:] if p.lower() in DESCRIBES), key=DESCRIBES.index)
+    parts = [p for n, p in enumerate(parts) if not n or p.lower() not in DESCRIBES]
     if not parts:
         return (label or '').lower()
-    name = (parts[0] + (' ' + parts[1] if len(parts) > 1 and len(parts[1].split()) == 1 else '') +
-            (', ' + ', '.join(parts[2 if len(parts) > 1 and len(parts[1].split()) == 1 else 1:]) if len(parts) > 2 or (len(parts) == 2 and len(parts[1].split()) > 1) else '')).lower()
-    return re.sub(r'\s+', ' ', re.sub(r',?\s*average of .*$|\b(raw|uncooked)\b', '', name)).strip(' ,')
-
+    if parts[0].lower() == 'pasta':
+        parts = [p for p in parts if p.lower() not in ('dry', 'dried')]
+    if len(parts) > 1 and len(parts[1].split()) == 1 and parts[1].lower() not in ('canned', 'pasteurised'):
+        head = f'{parts[1]} {parts[0]}' if parts[0].lower() in INVERTED else f'{parts[0]} {parts[1]}'
+        parts = [head] + parts[2:]
+    if len(parts) > 1 and re.fullmatch(r'pork|beef|lamb|chicken|turkey', parts[0], re.I) and re.search(r'\b(fillet|loin|leg|breast|thigh|mince|steak|chop)', parts[1], re.I):
+        parts = [f'{parts[0]} {parts[1]}'] + parts[2:]
+    cooked_lean = r'^(grilled|roasted|fried|stewed) lean$'
+    if any(re.search(cooked_lean, p, re.I) for p in parts):
+        parts = [re.sub(cooked_lean, r'\1', p, flags=re.I) for p in parts]
+        front.append('lean')
+    name = ', '.join(parts).lower()
+    name = re.sub(r'\s+', ' ', re.sub(r'\b(raw|uncooked)\b', '', name)).strip(' ,')
+    brand = ' (LoSalt)' if re.search(r'\blosalt\b', label or '', re.I) else ''  # owner, 17 Dec: keep the product name
+    return re.sub(r'\bgreek\b', 'Greek', ' '.join(front + [name])) + brand
 
 
 def ingredient_lines(result, snapshot):
@@ -1428,6 +1457,6 @@ def live_row(result, region):
     return dict(row, status='adapted', is_adapted=True, swap=a['changes'],
                 original=dict(title=title, lines=lines, steps=steps),
                 adapted=dict(title=retitle(title, a['changes']), lines=[x['new'] or x['old'] for x in card['ingredients']], steps=steps, changed_positions=[i for i, x in enumerate(card['ingredients']) if x['new']]),
-                benefit=dict(facet='nutrition', tip='; '.join(f"{c['source_line']}: use {c.get('candidate_label') or 'less'}" for c in a['changes']), tip_source='code',
+                benefit=dict(facet='nutrition', tip='; '.join(f"{c['source_line']}: use {NAMES.get(c.get('category')) or cook_name(c.get('candidate_label')) or 'less'}" for c in a['changes']), tip_source='code',
                              metric=dict(name=best, unit='per serving', before=before, after=after, change=None if None in (before, after) else round(after - before, 3),
                                          grade_before=a['grade_before'], grade_after=a['grade_after']), swap=[], notes=card['notes']))

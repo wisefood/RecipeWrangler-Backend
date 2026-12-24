@@ -26,21 +26,29 @@ def module(monkeypatch):
     return neo4j_utils
 
 
+def _opened(session):
+    """The kwargs the inner driver got; sessions come back wrapped so every
+    transaction carries the default timeout (RW-7)."""
+    return session._inner
+
+
 def test_sessions_open_the_configured_database(module):
     inner = _Inner()
     wrapped = module._DatabaseDriver(inner, "recipewrangler")
-    assert wrapped.session(default_access_mode="READ")["database"] == "recipewrangler"
+    session = wrapped.session(default_access_mode="READ")
+    assert isinstance(session, module._TimedSession)
+    assert _opened(session)["database"] == "recipewrangler"
     assert wrapped.execute_query("RETURN 1")["database_"] == "recipewrangler"
 
 
 def test_an_explicit_database_still_wins(module):
     wrapped = module._DatabaseDriver(_Inner(), "recipewrangler")
-    assert wrapped.session(database="system")["database"] == "system"
+    assert _opened(wrapped.session(database="system"))["database"] == "system"
 
 
 def test_unset_leaves_sessions_as_they_were(module):
     inner = _Inner()
     wrapped = module._DatabaseDriver(inner, None)
-    assert "database" not in wrapped.session()
+    assert "database" not in _opened(wrapped.session())
     assert wrapped.close() == "closed"
 

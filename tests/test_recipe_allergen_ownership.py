@@ -69,7 +69,10 @@ def test_update_http_returns_actual_conflicts_and_uncertainty(monkeypatch):
     monkeypatch.setattr(recipes,'commit_recipe',lambda *args:None)
     app=FastAPI();app.include_router(recipes.router)
     with TestClient(app) as client:
-        response=client.patch('/recipes/r',json={'allergens':[]})
+        # Editing is an editor action (RW-2).
+        assert client.patch('/recipes/r',json={'allergens':[]}).status_code==401
+        response=client.patch('/recipes/r',json={'allergens':[]},
+                              headers={'X-User-Sub':'e','X-User-Roles':'expert'})
     assert response.status_code==200,response.text
     result=response.json()
     assert calls[0]['allergens']==[]

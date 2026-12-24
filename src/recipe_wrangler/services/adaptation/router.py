@@ -11,6 +11,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, HTTPException, Path, Query
 
 from .schemas import (
+    adaptation_allergens,
     AdaptationResponse,
     AdaptMode,
     AnalysedRecipeRequest,
@@ -49,6 +50,7 @@ def stored_adaptation(
     from .adaptation_row import adaptation_row
     try:
         mode, cost = resolve_goals(goals, mode, cost, "sustainability")
+        allergens = adaptation_allergens(allergens)
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
     row = adaptation_row(recipe_id, mode, region, allergens, diet, background=True,
@@ -81,11 +83,14 @@ def enhance(payload: EnhancementRequest, recipe_id: str = Path(...)) -> dict:
 
 
 def _simulation(call):
-    from .simulate import SimulationError
+    from .simulate import NotReady, SimulationError
     try:
         return call()
     except SimulationError as error:
         raise HTTPException(status_code=422 if error.reason.startswith('bad_') else 404, detail=error.detail()) from error
+    except NotReady as error:
+        raise HTTPException(status_code=503, detail=error.detail(),
+                            headers={"Retry-After": str(error.retry_after)}) from error
 
 
 @router.get("/{recipe_id}/simulate")
@@ -98,11 +103,20 @@ def simulation_options(recipe_id: str = Path(...), region: Literal["IE", "HU", "
 
 @router.get("/{recipe_id}/simulate/foods")
 def simulation_foods(recipe_id: str = Path(...), region: Literal["IE", "HU", "SI", "EU"] = Query(...),
-                     position: int = Query(...), q: str = Query(""), limit: int = Query(30, ge=1, le=100),
+                     position: int = Query(..., ge=0, le=10_000), q: str = Query("", max_length=100),
+                     limit: int = Query(30, ge=1, le=100),
                      allergens: list[str] = Query([], description="User's allergens; foods with them are left out."),
                      diet: Literal["vegan", "vegetarian", "pescatarian"] | None = Query(None)) -> dict:
-    """Foods that may replace the line at `position`, filtered by the words of `q`."""
+    """Foods that may replace the line at `position`, filtered by the words of `q`.
+
+    503 with Retry-After while the swap foods are still loading after a start
+    (the recipe-usage count reads every stored profile run): a request never
+    waits on that load."""
     from .simulate import foods
+    try:
+        allergens = adaptation_allergens(allergens)
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
     return _simulation(lambda: foods(recipe_id, region, position, q, limit, allergens, diet))
 
 

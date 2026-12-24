@@ -5,6 +5,8 @@ evaluator must reproduce the sent totals and Nutri-Score. Nothing is written."""
 from __future__ import annotations
 
 import copy
+import threading
+from collections import OrderedDict
 
 from recipe_wrangler.repositories import matching_store as store
 
@@ -15,10 +17,43 @@ from .nutrition_adaptation import make_evaluator
 from .service import _region_to_source
 
 MAX_LINES = 100
-# ponytail: per process, never evicted by age; the key is a hash of the recipe, so an entry cannot go stale
-_BUILT: dict = {}
-_REVIEWS: dict = {}  # ponytail: never evicted (one small entry per swap); step checks and swap verdicts, kept out of the database
+
+
+class _Bounded(OrderedDict):
+    """A dict that keeps its newest ``maxsize`` entries (least recently written or read first out).
+
+    Both caches below are keyed by hashes of recipes callers send, so without a bound they grow with every
+    distinct recipe pasted into /adapt (RW-14)."""
+
+    def __init__(self, maxsize: int):
+        super().__init__()
+        self.maxsize = maxsize
+        self._lock = threading.Lock()
+
+    def __getitem__(self, key):
+        with self._lock:
+            value = super().__getitem__(key)
+            self.move_to_end(key)
+            return value
+
+    def get(self, key, default=None):
+        try:
+            return self[key]
+        except KeyError:
+            return default
+
+    def __setitem__(self, key, value):
+        with self._lock:
+            super().__setitem__(key, value)
+            self.move_to_end(key)
+            while len(self) > self.maxsize:
+                self.popitem(last=False)
+
+
 _MAX_BUILT = 256
+# per process; the key is a hash of the recipe, so an entry cannot go stale, only old
+_BUILT: _Bounded = _Bounded(_MAX_BUILT)
+_REVIEWS: _Bounded = _Bounded(10_000)  # step checks and swap verdicts, kept out of the database
 
 
 def _doc(analysis: dict, inline: dict, region: str) -> dict:
@@ -109,8 +144,6 @@ def adapt(payload) -> dict:
         row = _BUILT.get(key)
         if row is None:
             row = inline_stages.stored_row(recipe_id, payload.mode, region, client)
-            if len(_BUILT) > _MAX_BUILT:
-                _BUILT.clear()
             if (row.get('provenance') or {}).get('llm_status') != 'unavailable':
                 _BUILT[key] = row
         inline['rows'] = {(payload.mode, region): copy.deepcopy(row)}

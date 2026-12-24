@@ -9,6 +9,7 @@ from __future__ import annotations
 import difflib
 import json
 import logging
+import math
 import os
 import re
 import threading
@@ -87,6 +88,16 @@ class SimulationError(Exception):
         """The answer for the UI: `code` to act on, `message` to show; `reason` keeps the position ('bad_position:7')."""
         code = self.reason.split(':')[0]
         return dict(code=code, message=REFUSAL.get(code, NOT_YET), reason=self.reason)
+
+
+class NotReady(RuntimeError):
+    """The swap foods are still loading after a start; answer 503 with Retry-After, never wait."""
+
+    retry_after = 30
+
+    def detail(self):
+        return dict(code='simulate_loading', message='Swap suggestions are still loading. Please try again in a moment.',
+                    reason='simulate_loading')
 
 
 def allowed_roles(role):
@@ -449,8 +460,13 @@ def _capital(text):
 
 
 def _rounded(values):
-    """For the answer only: sodium in whole mg, the rest to 0.1. The calculation keeps full precision."""
-    return {k: None if v is None else round(v) if k == 'sodium_mg' else round(v, 1) for k, v in (values or {}).items()}
+    """For the answer only: sodium in whole mg, the rest to 0.1. The calculation keeps full precision.
+    A value that is not a finite number answers null: round(inf) raised OverflowError and the request answered 500 (RW-5)."""
+    def one(k, v):
+        if v is None or isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+            return None
+        return round(v) if k == 'sodium_mg' else round(v, 1)
+    return {k: one(k, v) for k, v in (values or {}).items()}
 
 
 def _summary(result, side, co2):
@@ -548,22 +564,76 @@ def picks(line, swaps, foods):
     return out
 
 
-_USAGE_LOCK = threading.Lock()
+_USAGE_LOCK = threading.Lock()  # one count at a time
+_USAGE_STATE_LOCK = threading.Lock()
+_USAGE: dict = {}  # release_id -> {candidate_id: recipes using it}; a few releases at most
+_USAGE_LOADERS: dict = {}  # release_id -> the background thread counting it
+_USAGE_FAILED_AT: dict = {}  # release_id -> monotonic time of the last failed count
+USAGE_RETRY_SECONDS = 60  # after a failed count, a request starts another no sooner than this
 
 
 def usage(release_id):
-    """{candidate_id: number of recipes using it}. One count at a time: it reads every stored profile run (minutes on a
-    cold production cache), so a request during the startup warmup waits for it instead of counting again."""
+    """{candidate_id: number of recipes using it}. Never waits: the count reads every stored profile run (minutes on a cold
+    production cache), and a request used to wait on it holding a worker until the gateway gave up (RW-6). Until it is loaded
+    this starts it in the background (once) and raises NotReady, which the route answers with 503 + Retry-After."""
+    counts = _USAGE.get(release_id)
+    if counts is not None:
+        return counts
+    _start_usage_load(release_id)
+    raise NotReady('simulate_loading')
+
+
+def usage_ready(release_id) -> bool:
+    return release_id in _USAGE
+
+
+def load_usage(release_id):
+    """Count now and keep the result (blocking; the startup warmup and the background loader)."""
     with _USAGE_LOCK:
-        return _usage(release_id)
+        counts = _USAGE.get(release_id)
+        if counts is None:
+            counts = _count_usage(release_id)
+            while len(_USAGE) >= 4:
+                _USAGE.pop(next(iter(_USAGE)))
+            _USAGE[release_id] = counts
+        return counts
 
 
-@lru_cache(maxsize=4)
-def _usage(release_id):
+def _background_usage(release_id):
+    try:
+        load_usage(release_id)
+    except Exception:
+        _USAGE_FAILED_AT[release_id] = time.monotonic()
+        logger.warning('simulate: counting food usage failed; a later request retries', exc_info=True)
+
+
+def _start_usage_load(release_id):
+    with _USAGE_STATE_LOCK:
+        loader = _USAGE_LOADERS.get(release_id)
+        if loader is not None and loader.is_alive():
+            return
+        failed = _USAGE_FAILED_AT.get(release_id)
+        if failed is not None and time.monotonic() - failed < USAGE_RETRY_SECONDS:
+            return
+        loader = threading.Thread(target=_background_usage, args=(release_id,), name='simulate-usage', daemon=True)
+        _USAGE_LOADERS[release_id] = loader
+        loader.start()
+
+
+def _usage_timeout_ms() -> int:
+    """The count's own statement timeout: long (it is minutes on a cold cache) but not unbounded."""
+    try:
+        return max(1000, int(float(os.getenv('RW_USAGE_COUNT_TIMEOUT_S', '900')) * 1000))
+    except ValueError:
+        return 900_000
+
+
+def _count_usage(release_id):
     from sqlalchemy import text
 
     from recipe_wrangler.utils.nutrition_postgres import get_engine
-    with get_engine().connect() as conn:
+    with get_engine().begin() as conn:
+        conn.execute(text(f"SET LOCAL statement_timeout = {_usage_timeout_ms()}"))
         rows = conn.execute(text(
             "SELECT d->>'selected_candidate_id', count(DISTINCT a.recipe_id) FROM matching_active_profiles a "
             "JOIN matching_profile_runs r USING (run_id), jsonb_array_elements(r.profile->'details') d GROUP BY 1"))
@@ -583,7 +653,7 @@ def warm():
     release_id = deployment()['release_id']
     for region in ('IE', 'HU', 'SI', 'EU'):
         targets(release_id, _region_to_source(region))
-    usage(release_id)
+    load_usage(release_id)
 
 
 def _breaks_user(food, allergens, diet):

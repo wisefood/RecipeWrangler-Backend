@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Dict, List, Optional, Union, Literal
 
-from pydantic import AfterValidator, AliasChoices, BaseModel, ConfigDict, Field, field_validator
+from pydantic import AfterValidator, AliasChoices, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from recipe_wrangler.utils.food_ontology import normalize_allergen_names
 
@@ -13,6 +13,66 @@ from recipe_wrangler.utils.food_ontology import normalize_allergen_names
 #: Applied on every request field that names allergens, so a profile that
 #: says "dairy" or "nuts" excludes something instead of silently nothing.
 CanonicalAllergens = Annotated[List[str], AfterValidator(normalize_allergen_names)]
+
+# --------------------------------------------------------------------------- #
+# Input limits (RW-5). Every free-text field and list had none: a multi-MB
+# recipe went whole to the parse model, and a list of 100k strings went whole
+# to Elasticsearch. The numbers are generous next to what any real client
+# sends (FoodChat truncates pasted recipes to 2,000 characters; the corpus is
+# ~7.6k recipes), so only abuse reaches them.
+# --------------------------------------------------------------------------- #
+MAX_RECIPE_TEXT_CHARS = 20_000
+MAX_QUESTION_CHARS = 1_000
+MAX_TITLE_CHARS = 300
+MAX_LIST_ITEMS = 100
+MAX_ITEM_CHARS = 500
+MAX_INSTRUCTION_CHARS = 4_000
+MAX_URL_CHARS = 2_048
+MAX_ID_CHARS = 200
+#: Whole-corpus bulk operations by id stay possible: the corpus is ~7.6k.
+MAX_BULK_IDS = 10_000
+#: Elasticsearch's result window on the recipes index (catalog/es_schema).
+MAX_RESULT_WINDOW = 100_000
+
+
+def bounded_lists(
+    model: BaseModel,
+    *,
+    max_items: int = MAX_LIST_ITEMS,
+    max_chars: int = MAX_ITEM_CHARS,
+    skip: tuple[str, ...] = (),
+) -> BaseModel:
+    """Refuse oversized lists of strings on any field of ``model``.
+
+    One validator over every list field rather than a constraint per field:
+    a field added later is covered on the day it is added.
+    """
+    for name in type(model).model_fields:
+        if name in skip:
+            continue
+        value = getattr(model, name, None)
+        if not isinstance(value, list):
+            continue
+        if len(value) > max_items:
+            raise ValueError(f"{name}: at most {max_items} entries")
+        for item in value:
+            if isinstance(item, str) and len(item) > max_chars:
+                raise ValueError(f"{name}: entries are at most {max_chars} characters")
+    return model
+
+
+def http_url(value: Optional[str]) -> Optional[str]:
+    """An http(s) URL or nothing. ``javascript:`` and ``file:`` are not images."""
+    if value is None:
+        return None
+    text = str(value).strip()
+    if not text:
+        return None
+    if len(text) > MAX_URL_CHARS:
+        raise ValueError(f"URLs are at most {MAX_URL_CHARS} characters")
+    if not text.lower().startswith(("http://", "https://")):
+        raise ValueError("only http:// and https:// URLs are accepted")
+    return text
 
 from recipe_wrangler.utils.es_recipe_evidence import recipe_allergen_fields
 from recipe_wrangler.matching.portions.core import PortionInput
@@ -134,6 +194,7 @@ class RecipeSearchRequest(BaseModel):
 
     question: str = Field(
         default="",
+        max_length=MAX_QUESTION_CHARS,
         description="Natural language recipe question. Empty text applies explicit filters without model extraction; an unconfigured request returns random landing recipes.",
     )
     exclude_allergens: CanonicalAllergens = Field(
@@ -165,6 +226,7 @@ class RecipeSearchRequest(BaseModel):
     )
     region: Optional[str] = Field(
         default=None,
+        max_length=8,
         description="Region whose nutri-score the result cards carry: IE, HU, SI, or EU (default).",
     )
     # Facets the caller selected in the UI, alongside the question.
@@ -234,10 +296,15 @@ class RecipeSearchRequest(BaseModel):
     offset: Optional[int] = Field(
         default=None,
         ge=0,
+        le=MAX_RESULT_WINDOW,
         description="Results to skip. Paired with `limit` this makes the question "
                     "path paginate like parameter search; without it a text query "
                     "returns one page and no way to reach the rest.",
     )
+
+    @model_validator(mode="after")
+    def _limits(self):
+        return bounded_lists(self)
 
 
 class RecipeSearchResponse(BaseModel):
@@ -306,7 +373,7 @@ class RecipeSearchFilters(BaseModel):
     region: Literal["IE", "HU", "EU", "SI"] = "EU"
     max_duration_minutes: Optional[int] = None
     limit: int = Field(default=10, ge=1, le=100)
-    offset: int = Field(default=0, ge=0)
+    offset: int = Field(default=0, ge=0, le=MAX_RESULT_WINDOW)
     sort_by: Optional[Literal["title_asc", "title_desc", "time_asc", "time_desc", "random"]] = None
     include_facets: bool = Field(default=False)
     include_total: bool = Field(default=True)
@@ -350,6 +417,10 @@ class RecipeSearchFilters(BaseModel):
         if isinstance(value, str):
             return [value]
         return value
+
+    @model_validator(mode="after")
+    def _limits(self):
+        return bounded_lists(self)
 
 
 class ParseRecipeRequest(BaseModel):
@@ -406,6 +477,7 @@ class RecipeProfileRequest(BaseModel):
     raw_recipe: str = Field(
         ...,
         min_length=1,
+        max_length=MAX_RECIPE_TEXT_CHARS,
         description="Unstructured recipe text to analyze",
     )
     region: Literal["IE", "HU", "EU", "SI"] = Field(
@@ -414,7 +486,16 @@ class RecipeProfileRequest(BaseModel):
     )
     persist_trace: bool = Field(
         default=False,
-        description="Save the result as the profile of our recipe with the same title. Leave off for a user's own recipe.",
+        description=(
+            "Editors only (admin or expert): save the result as the stored profile of "
+            "the catalogue recipe named by `recipe_id`. Ignored for anyone else, and "
+            "never matched by title. Leave off for a user's own recipe."
+        ),
+    )
+    recipe_id: Optional[str] = Field(
+        default=None,
+        max_length=MAX_ID_CHARS,
+        description="With persist_trace: the catalogue recipe the profile is saved over.",
     )
     serves: Optional[float] = Field(
         default=None,
@@ -444,17 +525,27 @@ class RecipeUpdateRequest(BaseModel):
     """Payload for patching an existing recipe. All fields are optional."""
 
     instructions: Optional[List[str]] = None
-    image_url: Optional[str] = None
-    source_id: Optional[str] = None
+    image_url: Optional[str] = Field(default=None, max_length=MAX_URL_CHARS)
+    source_id: Optional[str] = Field(default=None, max_length=MAX_ID_CHARS)
     expert_recipe: Optional[bool] = None
-    title: Optional[str] = None
+    title: Optional[str] = Field(default=None, max_length=MAX_TITLE_CHARS)
     allergens: Optional[CanonicalAllergens] = Field(
         default=None,
         description="Replace this recipe's declared positive allergens. An empty list clears only these declarations; detected ingredient conflicts remain.",
     )
     tags: Optional[List[str]] = None
-    duration: Optional[float] = Field(default=None, gt=0)
+    duration: Optional[float] = Field(default=None, gt=0, le=100_000)
     seasonality: Optional[List[Literal["autumn", "summer", "spring", "winter"]]] = None
+
+    @field_validator("image_url")
+    @classmethod
+    def _http_image_url(cls, value):  # noqa: N805
+        return http_url(value) if value else value
+
+    @model_validator(mode="after")
+    def _limits(self):
+        bounded_lists(self, skip=("instructions",))
+        return bounded_lists(self, max_items=200, max_chars=MAX_INSTRUCTION_CHARS)
 
 
 class RecipeUpdateResponse(BaseModel):
@@ -478,8 +569,12 @@ class RecipeDisableRequest(BaseModel):
 class RecipeBulkStatusRequest(BaseModel):
     """Payload for bulk disable/enable by explicit recipe IDs."""
 
-    recipe_ids: List[str] = Field(..., min_length=1, max_length=100000)
+    recipe_ids: List[str] = Field(..., min_length=1, max_length=MAX_BULK_IDS)
     reason: Optional[str] = Field(default=None, max_length=500)
+
+    @model_validator(mode="after")
+    def _limits(self):
+        return bounded_lists(self, max_items=MAX_BULK_IDS, max_chars=MAX_ID_CHARS)
 
 
 class RecipeDisableByQueryRequest(RecipeSearchFilters):
@@ -491,6 +586,11 @@ class RecipeDisableByQueryRequest(RecipeSearchFilters):
 
     reason: Optional[str] = Field(default=None, max_length=500)
     allow_unfiltered: bool = Field(default=False)
+    confirm: Optional[str] = Field(
+        default=None,
+        max_length=64,
+        description="With allow_unfiltered (admins only): must be 'disable-every-recipe'.",
+    )
 
 
 class RecipeStatusResponse(BaseModel):
@@ -510,21 +610,22 @@ class RecipeStatusResponse(BaseModel):
 class RecipeCreateRequest(BaseModel):
     """Payload for creating a new user recipe."""
 
-    title: str = Field(..., min_length=1)
+    title: str = Field(..., min_length=1, max_length=MAX_TITLE_CHARS)
     ingredients: List[str] = Field(..., min_length=1, description="Raw ingredient strings e.g. '1 cup flour'")
     instructions: List[str] = Field(default_factory=list)
-    duration: float = Field(..., gt=0, description="Total cooking time in minutes")
-    serves: float = Field(..., gt=0)
+    duration: float = Field(..., gt=0, le=100_000, description="Total cooking time in minutes")
+    serves: float = Field(..., gt=0, le=1_000)
     region: Literal["IE", "HU", "EU", "SI"] = Field(
         default="IE",
         description="Nutrition source region — IE, HU, EU, or SI.",
     )
-    image_url: Optional[str] = None
+    image_url: Optional[str] = Field(default=None, max_length=MAX_URL_CHARS)
     url: Optional[str] = Field(
         default=None,
+        max_length=MAX_URL_CHARS,
         description="Original source page for a recipe imported from the web.",
     )
-    source_id: Optional[str] = Field(default=None, description="UUID of the source from the sources microservice")
+    source_id: Optional[str] = Field(default=None, max_length=MAX_ID_CHARS, description="UUID of the source from the sources microservice")
     expert_recipe: bool = Field(default=False, description="Whether this recipe has been reviewed and annotated by a nutrition expert")
     tags: List[str] = Field(default_factory=list, description="User-supplied diet/category tags")
     allergens: CanonicalAllergens = Field(
@@ -576,6 +677,16 @@ class RecipeCreateRequest(BaseModel):
         description="Optional manual total fibre (grams) for the whole recipe.",
     )
 
+    @field_validator("image_url", "url")
+    @classmethod
+    def _http_urls(cls, value):  # noqa: N805
+        return http_url(value)
+
+    @model_validator(mode="after")
+    def _limits(self):
+        bounded_lists(self, skip=("instructions",))
+        return bounded_lists(self, max_items=200, max_chars=MAX_INSTRUCTION_CHARS)
+
 
 class RecipeCreateResponse(BaseModel):
     """Confirmation returned after a new recipe is created."""
@@ -593,14 +704,14 @@ class RecipeCreateResponse(BaseModel):
 class RecipeUrlRequest(BaseModel):
     """Preview or import one public schema.org Recipe URL."""
 
-    url: str = Field(..., min_length=8)
+    url: str = Field(..., min_length=8, max_length=MAX_URL_CHARS)
     region: Literal["IE", "HU", "EU", "SI"] = "IE"
 
 
 class RecipeSubstituteRequest(BaseModel):
     """Payload for the ingredient substitution endpoint."""
 
-    ingredient: str = Field(..., min_length=1, description="Name of the ingredient to substitute")
+    ingredient: str = Field(..., min_length=1, max_length=MAX_ITEM_CHARS, description="Name of the ingredient to substitute")
     region: Literal["IE", "HU", "EU", "SI"] = Field(
         default="IE",
         description="Nutrition source region for the re-profiling step",
@@ -784,6 +895,10 @@ class FoodChatUserProfile(BaseModel):
     allergies: List[str] = Field(default_factory=list)
     diet: List[str] = Field(default_factory=list)
 
+    @model_validator(mode="after")
+    def _limits(self):
+        return bounded_lists(self, max_items=50, max_chars=100)
+
 
 class NutritionProfile(BaseModel):
     """Macro target ranges per serving. All fields optional — only provided ranges are applied."""
@@ -842,12 +957,27 @@ class FoodChatConstraints(BaseModel):
     )
     nutrition_profile: Optional[NutritionProfile] = None
 
+    @model_validator(mode="after")
+    def _limits(self):
+        return bounded_lists(self, max_items=500, max_chars=MAX_ID_CHARS)
+
 
 class FoodChatRequest(BaseModel):
     user_profile: FoodChatUserProfile = Field(default_factory=FoodChatUserProfile)
     constraints: FoodChatConstraints = Field(default_factory=FoodChatConstraints)
     quotas: Dict[str, int] = Field(default_factory=dict, description="e.g., {'breakfast': 5, 'lunch': 5, 'dinner': 5}")
     randomize: bool = Field(default=True, description="When true, sort by rand() for diversity across plan iterations")
+
+    @field_validator("quotas")
+    @classmethod
+    def _bounded_quotas(cls, value):  # noqa: N805
+        # Each slot is a graph traversal, and each quota becomes its fetch limit.
+        if len(value) > 10:
+            raise ValueError("quotas: at most 10 meal slots")
+        for slot, quota in value.items():
+            if len(str(slot)) > 64 or not 0 <= int(quota) <= 100:
+                raise ValueError("quotas: slot names up to 64 characters, quotas 0-100")
+        return value
 
 
 class FoodChatNutrition(BaseModel):

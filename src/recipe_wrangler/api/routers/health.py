@@ -1,14 +1,30 @@
 """Health check router."""
 
 from fastapi import APIRouter
+from fastapi.responses import JSONResponse
 
 router = APIRouter(tags=["ops"])
 
 
 @router.get("/health")
-def healthcheck() -> dict[str, str]:
-    """Simple readiness probe."""
+async def healthcheck() -> dict[str, str]:
+    """Liveness: the process answers. No I/O, so it answers while heavy requests run."""
     return {"status": "ok"}
+
+
+@router.get("/ready")
+async def readiness() -> JSONResponse:
+    """Readiness: 200 once the startup warmups (search app, swap pools, the
+    /simulate swap foods, the embedding model, the service tables) have each
+    finished once; 503 with Retry-After before that. The body lists each one,
+    so a pod that is ready but degraded says what failed."""
+    from recipe_wrangler.api import readiness as R
+
+    ready, warmups = R.status()
+    body = {"status": "ready" if ready else "starting", "warmups": warmups}
+    if ready:
+        return JSONResponse(body)
+    return JSONResponse(body, status_code=503, headers={"Retry-After": "10"})
 
 
 @router.get('/health/matching')

@@ -2092,6 +2092,21 @@ _NARROWING_FIELDS = (
 )
 
 
+#: Search fields filled from the member's profile rather than typed: allergies
+#: and diets are health data (GDPR Art. 9) and stay out of the log, which
+#: records only how many there were (RW-10).
+_PROFILE_FIELDS = ("exclude_allergens", "diet_tags", "exclude_ingredients", "boost_ingredients")
+
+
+def _loggable_constraints(constraints: Mapping[str, Any]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for key, value in constraints.items():
+        if value in (None, [], "") or key in ("region", "limit"):
+            continue
+        out[key] = f"[{len(value)} redacted]" if key in _PROFILE_FIELDS and isinstance(value, list) else value
+    return out
+
+
 def _still_narrows(constraints: Mapping[str, Any]) -> bool:
     """Whether anything besides the title would keep the result set bounded."""
     return any(
@@ -2496,13 +2511,7 @@ async def recipe_search(
         len(es_out["results"]),
         bool(payload.diet_tags or payload.preferred_ingredients or exclude_allergens),
         relaxed,
-        json.dumps(
-            {
-                key: value
-                for key, value in base_constraints.items()
-                if value not in (None, [], "") and key not in ("region", "limit")
-            }
-        ),
+        json.dumps(_loggable_constraints(base_constraints)),
     )
     # Everything a trending report needs was already computed above and, until
     # now, formatted into the log line and thrown away.

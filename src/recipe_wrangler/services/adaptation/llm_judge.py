@@ -315,10 +315,15 @@ def rerank_with_llm(
 
     try:
         cfg = _llm_config()
+        # The judge answers a request a user is waiting on: at most
+        # ADAPT_JUDGE_TIMEOUT (30 s) per attempt and one retry. With the shared
+        # 90 s and the client's default two retries it held a worker for up to
+        # 270 s (RW-7). The longer shared timeout stays for the step rewrites.
         client = openai.OpenAI(
             base_url=cfg["base_url"],
             api_key=cfg["api_key"],
-            timeout=cfg["timeout"],
+            timeout=min(cfg["timeout"], float(os.getenv("ADAPT_JUDGE_TIMEOUT", "30"))),
+            max_retries=1,
         )
         prompt = _build_prompt(
             recipe_title, recipe_ingredients, target_nutrient_label,

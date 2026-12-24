@@ -84,6 +84,7 @@ def ensure_table() -> None:
     if _ensured:
         return
     with get_engine().begin() as conn:
+        conn.execute(text("SET LOCAL statement_timeout = 0"))
         for statement in _DDL.strip().split(";\n"):
             if statement.strip():
                 conn.execute(text(statement))

@@ -109,6 +109,11 @@ def build_user_prompt(
     return "\n".join(parts)
 
 
+#: Longest pause between attempts. The bulk backfill retries through Groq
+#: rate limits; an interactive caller (/profile, create) passes fewer attempts.
+MAX_BACKOFF_SECONDS = 4.0
+
+
 def call_model(
     user_prompt: str,
     *,
@@ -121,10 +126,16 @@ def call_model(
     Concurrency pushes Groq into rate-limiting (429) and the occasional
     truncated response; without retries those became permanent losses — a run
     at 8 workers silently dropped 569 of 7,221 recipes.
+
+    Each attempt is bounded (RW_LLM_TIMEOUT_S) and the client's own retries
+    are off, so ``attempts`` is the whole retry budget: it used to be four
+    attempts of up to three client tries of 60 s each, on the event loop.
     """
     from langchain_groq import ChatGroq
 
-    llm = ChatGroq(model=model, temperature=temperature)
+    from recipe_wrangler.utils.llm_limits import llm_timeout
+
+    llm = ChatGroq(model=model, temperature=temperature, timeout=llm_timeout(), max_retries=0)
     last: Exception | None = None
     for attempt in range(attempts):
         try:
@@ -137,7 +148,7 @@ def call_model(
             last = exc
             if attempt == attempts - 1:
                 break
-            time.sleep(2**attempt)
+            time.sleep(min(2**attempt, MAX_BACKOFF_SECONDS))
     raise last if last else RuntimeError("model call failed")
 
 
@@ -180,8 +191,13 @@ def suggest(
     model: str = DEFAULT_MODEL,
     temperature: float = 0.0,
     facets: Iterable[str] = MODEL_FACETS,
+    attempts: int = 2,
 ) -> tuple[dict[str, list[str]], float | None]:
-    """Annotate an unsaved draft. Returns (facet values, confidence)."""
+    """Annotate an unsaved draft. Returns (facet values, confidence).
+
+    Interactive (a user is waiting on /profile or the draft form), so two
+    attempts, not the backfill's four.
+    """
     prompt = build_user_prompt(
         title=title,
         ingredients=ingredients,
@@ -190,7 +206,7 @@ def suggest(
         source=source,
     )
     return validate_facets(
-        call_model(prompt, model=model, temperature=temperature), facets=facets
+        call_model(prompt, model=model, temperature=temperature, attempts=attempts), facets=facets
     )
 
 

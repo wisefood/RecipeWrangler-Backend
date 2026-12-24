@@ -16,6 +16,7 @@ from langchain_core.output_parsers import StrOutputParser
 from langchain_core.prompts import ChatPromptTemplate
 from pydantic import BaseModel, Field
 
+from recipe_wrangler.utils.llm_limits import llm_max_retries, llm_timeout
 from recipe_wrangler.catalog.sources import COURSE_TYPES, active_sources
 from recipe_wrangler.catalog.vocabularies import (
     CUISINES,
@@ -462,7 +463,8 @@ class RecipeConstraintExtractor:
             self.llm = ChatOpenAI(
                 model=self.model,
                 temperature=self.temperature,
-                max_retries=2,
+                timeout=llm_timeout(),
+                max_retries=llm_max_retries(),
                 base_url=os.getenv(
                     "OPENROUTER_BASE_URL",
                     "https://openrouter.ai/api/v1",
@@ -476,7 +478,8 @@ class RecipeConstraintExtractor:
             self.llm = ChatGroq(
                 model=self.model,
                 temperature=self.temperature,
-                max_retries=2,
+                timeout=llm_timeout(),
+                max_retries=llm_max_retries(),
                 callbacks=self._usage_callbacks(source),
             )
         else:

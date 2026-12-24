@@ -8,17 +8,34 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import os
 import re
 import socket
+import time
 from typing import Any
 from urllib.parse import urljoin, urlparse
 
+import certifi
 import requests
+import urllib3
 from bs4 import BeautifulSoup
+from requests.utils import get_encoding_from_headers
 
 MAX_HTML_BYTES = 2_000_000
 MAX_REDIRECTS = 4
 USER_AGENT = "RecipeWrangler/1.0 (+recipe import)"
+
+
+def _fetch_deadline() -> float:
+    """Wall-clock seconds for one whole fetch, redirects included (RW-13).
+
+    The per-read timeout alone let a server dripping a byte at a time hold the
+    thread for hours.
+    """
+    try:
+        return max(1.0, float(os.getenv("RW_URL_FETCH_DEADLINE_S", "20")))
+    except ValueError:
+        return 20.0
 
 
 class RecipeUrlError(ValueError):
@@ -26,6 +43,17 @@ class RecipeUrlError(ValueError):
 
 
 def _validate_public_url(url: str) -> str:
+    return _resolve_public(url)[0]
+
+
+def _resolve_public(url: str) -> tuple[str, str]:
+    """(url, the one public address to connect to). Every address the name resolves to must be public.
+
+    The fetch connects to the address returned here instead of letting the
+    HTTP client resolve the name a second time: between the check and the
+    connect, a DNS answer could change to an internal address (rebinding,
+    RW-13).
+    """
     raw = str(url or "").strip()
     try:
         parsed = urlparse(raw)
@@ -45,11 +73,45 @@ def _validate_public_url(url: str) -> str:
         addresses = socket.getaddrinfo(hostname, port or (443 if parsed.scheme == "https" else 80))
     except socket.gaierror as exc:
         raise RecipeUrlError("Recipe host could not be resolved") from exc
+    if not addresses:
+        raise RecipeUrlError("Recipe host could not be resolved")
     for address in addresses:
         ip = ipaddress.ip_address(address[4][0])
         if not ip.is_global:
             raise RecipeUrlError("Private, local, or reserved recipe URLs are not allowed")
-    return raw
+    return raw, str(ipaddress.ip_address(addresses[0][4][0]))
+
+
+def _pinned_get(url: str, ip: str, *, accept: str, timeout: float):
+    """GET ``url`` over a connection to ``ip``; Host and TLS name stay the URL's host. Returns (pool, response)."""
+    parsed = urlparse(url)
+    https = parsed.scheme == "https"
+    port = parsed.port or (443 if https else 80)
+    host = parsed.hostname or ""
+    host_header = host if parsed.port is None else f"{host}:{parsed.port}"
+    target = (parsed.path or "/") + (f"?{parsed.query}" if parsed.query else "")
+    limits = urllib3.Timeout(connect=timeout, read=timeout)
+    if https:
+        pool = urllib3.HTTPSConnectionPool(
+            ip, port, timeout=limits, retries=False, maxsize=1,
+            server_hostname=host, assert_hostname=host,
+            cert_reqs="CERT_REQUIRED", ca_certs=certifi.where(),
+        )
+    else:
+        pool = urllib3.HTTPConnectionPool(ip, port, timeout=limits, retries=False, maxsize=1)
+    try:
+        response = pool.urlopen(
+            "GET", target,
+            headers={"User-Agent": USER_AGENT, "Accept": accept, "Host": host_header},
+            redirect=False, preload_content=False, retries=False,
+        )
+    except urllib3.exceptions.TimeoutError as exc:
+        pool.close()
+        raise requests.Timeout("Recipe page timed out") from exc
+    except urllib3.exceptions.HTTPError as exc:
+        pool.close()
+        raise requests.ConnectionError("Recipe page could not be reached") from exc
+    return pool, response
 
 
 #: Public name for the SSRF check, because bulk discovery needs the same one.
@@ -72,43 +134,60 @@ def fetch_bounded(
     protection as recipe pages: same host validation on every hop, same byte
     ceiling, same refusal to follow a redirect somewhere private.
     """
-    current = _validate_public_url(url)
-    session = requests.Session()
+    deadline = time.monotonic() + _fetch_deadline()
+
+    def remaining() -> float:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise RecipeUrlError("Recipe page took too long to load")
+        return left
+
+    current, ip = _resolve_public(url)
     for _ in range(MAX_REDIRECTS + 1):
-        response = session.get(
-            current,
-            headers={"User-Agent": USER_AGENT, "Accept": accept},
-            timeout=timeout,
-            allow_redirects=False,
-            stream=True,
-        )
-        if response.is_redirect or response.is_permanent_redirect:
-            location = response.headers.get("Location")
-            response.close()
-            if not location:
-                raise RecipeUrlError("Recipe page returned an invalid redirect")
-            current = _validate_public_url(urljoin(current, location))
-            continue
-        response.raise_for_status()
-        content_type = response.headers.get("Content-Type", "").lower()
-        if content_types and not any(kind in content_type for kind in content_types):
-            response.close()
-            raise RecipeUrlError(
-                f"URL returned {content_type or 'no content type'}, expected "
-                f"{' or '.join(content_types)}")
-        declared = response.headers.get("Content-Length")
-        if declared and int(declared) > max_bytes:
-            response.close()
-            raise RecipeUrlError("Page is too large")
-        body = bytearray()
-        for chunk in response.iter_content(65536):
-            body.extend(chunk)
-            if len(body) > max_bytes:
-                response.close()
+        pool, response = _pinned_get(current, ip, accept=accept, timeout=min(timeout, remaining()))
+        try:
+            if response.status in (301, 302, 303, 307, 308):
+                location = response.headers.get("Location")
+                if not location:
+                    raise RecipeUrlError("Recipe page returned an invalid redirect")
+                # Every hop is resolved and checked again, and pinned again.
+                current, ip = _resolve_public(urljoin(current, location))
+                continue
+            if response.status >= 400:
+                failure = requests.Response()
+                failure.status_code = response.status
+                failure.url = current
+                raise requests.HTTPError(f"{response.status} error fetching the recipe page", response=failure)
+            content_type = response.headers.get("Content-Type", "").lower()
+            if content_types and not any(kind in content_type for kind in content_types):
+                raise RecipeUrlError(
+                    f"URL returned {content_type or 'no content type'}, expected "
+                    f"{' or '.join(content_types)}")
+            declared = response.headers.get("Content-Length")
+            if declared and declared.isdigit() and int(declared) > max_bytes:
                 raise RecipeUrlError("Page is too large")
-        encoding = response.encoding or "utf-8"
-        response.close()
-        return body.decode(encoding, errors="replace"), current
+            body = bytearray()
+            # read1 returns what has arrived instead of waiting for a full
+            # chunk, so the deadline is checked while a slow server drips.
+            read = getattr(response, "read1", None) or (lambda amt: response.read(min(amt, 1024)))
+            try:
+                while True:
+                    chunk = read(65536)
+                    if not chunk:
+                        break
+                    body.extend(chunk)
+                    if len(body) > max_bytes:
+                        raise RecipeUrlError("Page is too large")
+                    remaining()
+            except urllib3.exceptions.TimeoutError as exc:
+                raise requests.Timeout("Recipe page timed out") from exc
+            except urllib3.exceptions.HTTPError as exc:
+                raise requests.ConnectionError("Recipe page could not be read") from exc
+            encoding = get_encoding_from_headers(response.headers) or "utf-8"
+            return body.decode(encoding, errors="replace"), current
+        finally:
+            response.release_conn()
+            pool.close()
     raise RecipeUrlError("Page redirected too many times")
 
 

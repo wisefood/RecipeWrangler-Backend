@@ -172,22 +172,55 @@ def install_error_handler(app: FastAPI) -> None:
 
     @app.exception_handler(RequestValidationError)
     async def handle_validation(request: Request, exc: RequestValidationError):
+        errors = validation_summary(exc.errors())
         data_error = DataError(
             detail="Validation failed",
-            errors=exc.errors(),
+            errors=errors,
             extra={"title": "RequestValidationError"},
         )
+        # Only where and what kind: Pydantic's errors carry `input`, which for
+        # a missing top-level field is the whole body, allergens and pasted
+        # recipes included (RW-10).
         log.warning(
-            f"{request.method} {request.url.path} -> 422 [request/unprocessable] {exc.errors()}",
+            f"{request.method} {request.url.path} -> 422 [request/unprocessable] {errors}",
         )
         return _to_simple_response(request, data_error)
 
     @app.exception_handler(Exception)
     async def handle_unexpected(request: Request, exc: Exception):
+        # This handler runs in Starlette's ServerErrorMiddleware, outside the
+        # request-context middleware, whose context has already been reset by
+        # now: 500s were logged with request_id "-" and answered with no
+        # X-Request-Id (RW-12). The id is still on the scope.
+        from recipe_wrangler.api import obs_context
         from recipe_wrangler.api.exceptions import APIException as _APIException
-        log.exception(f"{request.method} {request.url.path} -> 500 [unhandled {type(exc).__name__}]")
+
+        request_id = (request.scope.get("state") or {}).get("request_id")
+        token = obs_context._REQUEST_ID.set(request_id) if request_id else None
+        try:
+            log.exception(f"{request.method} {request.url.path} -> 500 [unhandled {type(exc).__name__}]")
+        finally:
+            if token is not None:
+                obs_context._REQUEST_ID.reset(token)
         internal = _APIException.from_unexpected(exc)
-        return _to_simple_response(request, internal)
+        response = _to_simple_response(request, internal)
+        if request_id:
+            response.headers[obs_context.REQUEST_ID_HEADER] = request_id
+        return response
+
+
+def validation_summary(errors) -> list[dict]:
+    """Validation errors without the input values: location, type and message only."""
+    out = []
+    for error in errors or []:
+        if not isinstance(error, dict):
+            continue
+        out.append({
+            "loc": list(error.get("loc") or []),
+            "type": error.get("type"),
+            "msg": str(error.get("msg") or "")[:200],
+        })
+    return out
 
 def _to_simple_response(request: Request, exc: APIException):
     """

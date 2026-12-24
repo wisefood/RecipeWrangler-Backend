@@ -113,7 +113,10 @@ def test_create_http_retains_manual_claim_during_projection_delay(monkeypatch, p
                        'protein_g','carbohydrate_g','fat_g','energy_kcal','sugar_g',
                        'saturated_fat_g','sodium_mg','fibre_g']})
     with TestClient(app) as client:
-        response = client.post('/recipes/', json=payload)
+        # Creating is an editor action (RW-2); without a role it is refused.
+        assert client.post('/recipes/', json=payload).status_code == 401
+        response = client.post('/recipes/', json=payload,
+                               headers={'X-User-Sub': 'expert-1', 'X-User-Roles': 'expert'})
     assert response.status_code == 200, response.text
     assert saved[0]['allergens'] == []
     # The request model folds names to the shared canonical ids on the way in.

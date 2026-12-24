@@ -33,10 +33,17 @@ import logging
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from recipe_wrangler.api.error_mapping import map_dependency_error
 from recipe_wrangler.api.activity import report_search
+from recipe_wrangler.api.guards import charge_model_calls
+from recipe_wrangler.schemas.models import (
+    MAX_ID_CHARS,
+    MAX_QUESTION_CHARS,
+    MAX_RESULT_WINDOW,
+    bounded_lists,
+)
 from recipe_wrangler.api.identity import Caller, get_caller, redact
 from recipe_wrangler.catalog import diets as D
 from recipe_wrangler.catalog import foodchat as F
@@ -128,7 +135,7 @@ class MealPlanRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     slots: list[MealSlotRequest] = Field(
-        ..., description="The meal slots to fill. Order is preserved in the response."
+        ..., max_length=20, description="The meal slots to fill. Order is preserved in the response."
     )
     days: int = Field(1, ge=1, le=14, description="Plan this many days; candidates are not reused across days.")
 
@@ -166,7 +173,7 @@ class MealPlanRequest(BaseModel):
 
     allow_relaxation: bool = Field(True, description="Drop soft preferences rather than return nothing.")
     offset: int = Field(
-        0, ge=0,
+        0, ge=0, le=MAX_RESULT_WINDOW,
         description=(
             "Skip this many recipes per slot before selecting. The ranking is "
             "deterministic, so without this every request for a slot draws "
@@ -175,6 +182,16 @@ class MealPlanRequest(BaseModel):
         ),
     )
 
+
+    @model_validator(mode="after")
+    def _limits(self):
+        # Input limits (RW-5): id lists may be long (a fortnight of plans),
+        # everything else is a short list of short words.
+        bounded_lists(self, skip=_ID_LISTS)
+        return bounded_lists(self, max_items=1000, max_chars=MAX_ID_CHARS)
+
+
+_ID_LISTS = ("exclude_recipe_ids", "favorite_recipe_ids")
 
 NUTRI_RANK = {"A": 1, "B": 2, "C": 3, "D": 4, "E": 5}
 
@@ -852,19 +869,19 @@ def food_safety_guidance(payload: FoodSafetyRequest) -> dict[str, Any]:
 class DraftRecipe(BaseModel):
     """A recipe being written, not yet saved."""
 
-    title: str = Field(..., min_length=1)
-    ingredients: list[str] = Field(default_factory=list, description="Ingredient lines or names.")
-    description: str | None = None
-    instructions: str | None = None
-    source: str | None = Field(None, description="Collection slug, if known.")
-    tags: list[str] = Field(default_factory=list)
+    title: str = Field(..., min_length=1, max_length=300)
+    ingredients: list[str] = Field(default_factory=list, max_length=100, description="Ingredient lines or names.")
+    description: str | None = Field(None, max_length=4000)
+    instructions: str | None = Field(None, max_length=20_000)
+    source: str | None = Field(None, max_length=100, description="Collection slug, if known.")
+    tags: list[str] = Field(default_factory=list, max_length=50)
 
 
 @router.post(
     "/suggest_annotations",
     summary="Suggest course, cuisine, flavour and mood for an unsaved draft",
 )
-def suggest_annotations(draft: DraftRecipe) -> dict[str, Any]:
+def suggest_annotations(draft: DraftRecipe, caller: Caller = Depends(get_caller)) -> dict[str, Any]:
     """Classify a draft recipe **without persisting anything**.
 
     Intended for the creation flow: the author sees suggestions, accepts or
@@ -880,6 +897,7 @@ def suggest_annotations(draft: DraftRecipe) -> dict[str, Any]:
     """
     from recipe_wrangler.catalog import annotation
 
+    charge_model_calls(caller, 1, feature="suggest_annotations")
     try:
         values, confidence = annotation.suggest(
             title=draft.title,
@@ -926,10 +944,10 @@ class FindRecipesRequest(MealPlanRequest):
     """
 
     slots: list[MealSlotRequest] = Field(default_factory=list, exclude=True)
-    q: str | None = Field(None, description="Free text. Ranks results; never filters them.")
+    q: str | None = Field(None, max_length=MAX_QUESTION_CHARS, description="Free text. Ranks results; never filters them.")
     course_types: list[str] = Field(default_factory=list)
     limit: int = Field(10, ge=1, le=100)
-    offset: int = Field(0, ge=0)
+    offset: int = Field(0, ge=0, le=MAX_RESULT_WINDOW)
     facets: list[str] = Field(
         default_factory=list,
         description="Facet counts to return, e.g. ['cuisines','course_types'].",

@@ -1,8 +1,44 @@
 import logging
 import logging.config
 import os
+import re
+from urllib.parse import parse_qsl, urlencode
 
 from . import obs_context  # noqa: F401 — referenced by dictConfig
+
+#: Query parameters whose values are health or profile data (GDPR Art. 9:
+#: allergies and diets). The access log keeps the parameter, not the value.
+SENSITIVE_QUERY_KEYS = frozenset({
+    "allergens", "allergies", "exclude_allergens", "diet", "diet_tags", "require_diet_tags",
+})
+
+_PATH_WITH_QUERY = re.compile(r"^(?P<path>[^?\s]*)\?(?P<query>\S*)$")
+
+
+def redact_query(path: str) -> str:
+    """``/x?allergens=milk&region=IE`` -> ``/x?allergens=[redacted]&region=IE``."""
+    match = _PATH_WITH_QUERY.match(path or "")
+    if not match:
+        return path
+    try:
+        pairs = parse_qsl(match.group("query"), keep_blank_values=True)
+    except ValueError:
+        return match.group("path") + "?[redacted]"
+    cleaned = [(k, "[redacted]" if k.lower() in SENSITIVE_QUERY_KEYS else v) for k, v in pairs]
+    return f"{match.group('path')}?{urlencode(cleaned, safe='[]/,:')}"
+
+
+class RedactAccessLogFilter(logging.Filter):
+    """Uvicorn's access log records the full query string; take allergens and diets out (RW-10).
+
+    The access record's args are ``(client, method, full_path, http_version, status)``.
+    """
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        args = record.args
+        if isinstance(args, tuple) and len(args) >= 3 and isinstance(args[2], str) and "?" in args[2]:
+            record.args = args[:2] + (redact_query(args[2]),) + args[3:]
+        return True
 
 _override = os.getenv("FASTAPI_DEBUG", "false").lower() in ["true", "1", "yes"]
 
@@ -39,6 +75,9 @@ def configure():
                     "format": "%(levelname)s: [%(request_id)s] %(message)s",
                 },
             },
+            "filters": {
+                "redact_access": {"()": "recipe_wrangler.api.logsys.RedactAccessLogFilter"},
+            },
             "handlers": {
                 "default": {
                     "class": "logging.StreamHandler",
@@ -50,6 +89,7 @@ def configure():
                     "class": "logging.StreamHandler",
                     "level": "INFO",
                     "formatter": "json" if _json else "uvicorn",
+                    "filters": ["redact_access"],
                     "stream": "ext://sys.stdout",
                 },
                 "uvicorn_error": {

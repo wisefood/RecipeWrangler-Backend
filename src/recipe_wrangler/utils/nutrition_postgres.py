@@ -108,6 +108,25 @@ def _run_psql_fallback(query: str, cfg: dict[str, str | bool]) -> str:
 _engine: Optional[Engine] = None
 
 
+def _connect_args() -> dict:
+    """libpq options for every pooled connection: a statement timeout and a connect timeout.
+
+    NUTRITION_STATEMENT_TIMEOUT_MS (default 60000, the ceiling the heavy reads
+    here already set for themselves; 0 turns it off) bounds every statement.
+    The few known longer ones (the release records, the /simulate usage count,
+    startup DDL) raise it per transaction with SET LOCAL. Scripts that run
+    longer statements through this engine set it to 0 in their environment.
+    """
+    args: dict = {"connect_timeout": int(_env("NUTRITION_CONNECT_TIMEOUT_S", "5"))}
+    try:
+        timeout_ms = int(_env("NUTRITION_STATEMENT_TIMEOUT_MS", "60000"))
+    except ValueError:
+        timeout_ms = 60000
+    if timeout_ms > 0:
+        args["options"] = f"-c statement_timeout={timeout_ms}"
+    return args
+
+
 def get_engine() -> Engine:
     """Get or create the SQLAlchemy engine with connection pooling."""
     global _engine
@@ -125,12 +144,25 @@ def get_engine() -> Engine:
 
         # Create engine with connection pooling
         # pool_pre_ping=True: Test connections before using them (handles stale connections)
+        #
+        # Every connection gets a server-side statement timeout (RW-7): with
+        # none, one cold scan held a pooled connection for as long as it took
+        # and the requests behind it waited out the pool. Known long scans
+        # (the /simulate usage count, health checks) raise it per transaction
+        # with SET LOCAL. connect_timeout bounds an unreachable server.
+        #
+        # Pool: AnyIO's threadpool runs 40 sync handlers at once and each may
+        # hold a connection, plus the live-adaptation and profiling workers;
+        # 10 + 20 overflow covers that. A request that still finds the pool
+        # empty waits NUTRITION_POOL_TIMEOUT_S, then fails, rather than 30 s.
         _engine = create_engine(
             connection_url,
             poolclass=QueuePool,
-            pool_size=int(_env("NUTRITION_POOL_SIZE", _env("POSTGRES_POOL_SIZE", "5"))),
-            max_overflow=int(_env("NUTRITION_MAX_OVERFLOW", _env("POSTGRES_MAX_OVERFLOW", "10"))),
+            pool_size=int(_env("NUTRITION_POOL_SIZE", _env("POSTGRES_POOL_SIZE", "10"))),
+            max_overflow=int(_env("NUTRITION_MAX_OVERFLOW", _env("POSTGRES_MAX_OVERFLOW", "20"))),
+            pool_timeout=float(_env("NUTRITION_POOL_TIMEOUT_S", "10")),
             pool_pre_ping=True,
+            connect_args=_connect_args(),
             echo=False,  # Set to True to see SQL queries in logs
         )
 
@@ -430,6 +462,100 @@ _PROFILES_HAS_UNIQUE = False
 _PROFILES_TABLE_LOCK = threading.Lock()
 
 
+def _profiles_ddl(cfg: dict) -> tuple[str, str, str]:
+    """(create table, add missing columns, unique index) for the profiles table."""
+    create_table_sql = f"""
+        CREATE TABLE IF NOT EXISTS "{cfg['schema']}"."{cfg['profiles_table']}" (
+            recipe_id text NOT NULL,
+            nutrition_source text NOT NULL,
+            title text,
+            source text,
+            source_id text,
+            total_nutrients jsonb,
+            total_nutrients_per_serving jsonb,
+            nutri_score jsonb,
+            nutri_score_breakdown jsonb,
+            nutrition_profiling_details jsonb,
+            nutrition_profiling_debug jsonb,
+            profiling_quality jsonb,
+            total_sustainability float8,
+            total_sustainability_per_serving float8,
+            sustainability_per_kg float8,
+            sustainability_profiling_details jsonb,
+            trace jsonb,
+            pipeline_version text,
+            computed_at timestamptz DEFAULT now(),
+            updated_at timestamptz DEFAULT now(),
+            PRIMARY KEY (recipe_id, nutrition_source)
+        )
+    """
+    alter_table_sql = f"""
+        ALTER TABLE "{cfg['schema']}"."{cfg['profiles_table']}"
+        ADD COLUMN IF NOT EXISTS source_id text,
+        ADD COLUMN IF NOT EXISTS total_sustainability float8,
+        ADD COLUMN IF NOT EXISTS total_sustainability_per_serving float8,
+        ADD COLUMN IF NOT EXISTS sustainability_per_kg float8,
+        ADD COLUMN IF NOT EXISTS sustainability_profiling_details jsonb,
+        ADD COLUMN IF NOT EXISTS profiling_quality jsonb
+    """
+    # Deployed tables can predate the (recipe_id, nutrition_source) primary
+    # key in create_table_sql; without a matching unique constraint the
+    # ON CONFLICT upsert raises InvalidColumnReference. Self-heal by creating
+    # the unique index (no-op when present), and if that is impossible (e.g.
+    # pre-existing duplicate rows) fall back to update-then-insert.
+    ensure_unique_index_sql = f"""
+        CREATE UNIQUE INDEX IF NOT EXISTS "{cfg['profiles_table']}_recipe_source_key"
+        ON "{cfg['schema']}"."{cfg['profiles_table']}" (recipe_id, nutrition_source)
+    """
+    return create_table_sql, alter_table_sql, ensure_unique_index_sql
+
+
+def ensure_profiles_table() -> None:
+    """Create or upgrade the profiles table. Startup only (`utils/schema_setup`), never a request.
+
+    The same DDL used to run from the first profile write a request made,
+    as whatever role the service connects with (RW-9).
+    """
+    create_table_sql, alter_table_sql, ensure_unique_index_sql = _profiles_ddl(_get_config())
+    _ensure_profiles_table_ready(create_table_sql, alter_table_sql, ensure_unique_index_sql)
+
+
+_UNIQUE_INDEX_PROBE = """
+    SELECT 1
+    FROM pg_index i
+    JOIN pg_class t ON t.oid = i.indrelid
+    JOIN pg_namespace n ON n.oid = t.relnamespace
+    WHERE n.nspname = :schema AND t.relname = :table AND i.indisunique
+      AND (SELECT array_agg(a.attname::text ORDER BY a.attname::text)
+           FROM pg_attribute a
+           WHERE a.attrelid = t.oid AND a.attnum = ANY(i.indkey)) = ARRAY['nutrition_source', 'recipe_id']
+    LIMIT 1
+"""
+
+
+def _probe_profiles_table() -> None:
+    """Learn, read-only, whether the (recipe_id, nutrition_source) unique index exists. Request path."""
+    global _PROFILES_TABLE_READY, _PROFILES_HAS_UNIQUE
+    if _PROFILES_TABLE_READY:
+        return
+    with _PROFILES_TABLE_LOCK:
+        if _PROFILES_TABLE_READY:
+            return
+        cfg = _get_config()
+        with get_connection() as conn:
+            found = conn.execute(
+                text(_UNIQUE_INDEX_PROBE),
+                {"schema": cfg["schema"], "table": cfg["profiles_table"]},
+            ).first()
+        _PROFILES_HAS_UNIQUE = found is not None
+        if not _PROFILES_HAS_UNIQUE:
+            logger.warning(
+                "profiles table has no (recipe_id, nutrition_source) unique index; "
+                "trace writes use update-then-insert"
+            )
+        _PROFILES_TABLE_READY = True
+
+
 def _ensure_profiles_table_ready(
     create_table_sql: str,
     alter_table_sql: str,
@@ -444,6 +570,9 @@ def _ensure_profiles_table_ready(
         with get_connection() as conn:
             tx = conn.begin()
             try:
+                # Startup DDL may wait on locks or build an index: not bound by
+                # the request-path statement timeout.
+                conn.execute(text("SET LOCAL statement_timeout = 0"))
                 conn.execute(text(create_table_sql))
                 conn.execute(text(alter_table_sql))
                 tx.commit()
@@ -452,6 +581,7 @@ def _ensure_profiles_table_ready(
                 raise
             tx = conn.begin()
             try:
+                conn.execute(text("SET LOCAL statement_timeout = 0"))
                 conn.execute(text(ensure_unique_index_sql))
                 tx.commit()
                 has_unique = True
@@ -621,31 +751,6 @@ def upsert_recipe_profiling_trace(record: dict) -> None:
     else:
         resolved_source_id = source_text or None
 
-    create_table_sql = f"""
-        CREATE TABLE IF NOT EXISTS "{cfg['schema']}"."{cfg['profiles_table']}" (
-            recipe_id text NOT NULL,
-            nutrition_source text NOT NULL,
-            title text,
-            source text,
-            source_id text,
-            total_nutrients jsonb,
-            total_nutrients_per_serving jsonb,
-            nutri_score jsonb,
-            nutri_score_breakdown jsonb,
-            nutrition_profiling_details jsonb,
-            nutrition_profiling_debug jsonb,
-            profiling_quality jsonb,
-            total_sustainability float8,
-            total_sustainability_per_serving float8,
-            sustainability_per_kg float8,
-            sustainability_profiling_details jsonb,
-            trace jsonb,
-            pipeline_version text,
-            computed_at timestamptz DEFAULT now(),
-            updated_at timestamptz DEFAULT now(),
-            PRIMARY KEY (recipe_id, nutrition_source)
-        )
-    """
     upsert_sql = f"""
         INSERT INTO "{cfg['schema']}"."{cfg['profiles_table']}" (
             recipe_id,
@@ -711,24 +816,6 @@ def upsert_recipe_profiling_trace(record: dict) -> None:
             computed_at = EXCLUDED.computed_at,
             updated_at = now()
     """
-    alter_table_sql = f"""
-        ALTER TABLE "{cfg['schema']}"."{cfg['profiles_table']}"
-        ADD COLUMN IF NOT EXISTS source_id text,
-        ADD COLUMN IF NOT EXISTS total_sustainability float8,
-        ADD COLUMN IF NOT EXISTS total_sustainability_per_serving float8,
-        ADD COLUMN IF NOT EXISTS sustainability_per_kg float8,
-        ADD COLUMN IF NOT EXISTS sustainability_profiling_details jsonb,
-        ADD COLUMN IF NOT EXISTS profiling_quality jsonb
-    """
-    # Deployed tables can predate the (recipe_id, nutrition_source) primary
-    # key in create_table_sql; without a matching unique constraint the
-    # ON CONFLICT upsert raises InvalidColumnReference. Self-heal by creating
-    # the unique index (no-op when present), and if that is impossible (e.g.
-    # pre-existing duplicate rows) fall back to update-then-insert.
-    ensure_unique_index_sql = f"""
-        CREATE UNIQUE INDEX IF NOT EXISTS "{cfg['profiles_table']}_recipe_source_key"
-        ON "{cfg['schema']}"."{cfg['profiles_table']}" (recipe_id, nutrition_source)
-    """
     update_sql = f"""
         UPDATE "{cfg['schema']}"."{cfg['profiles_table']}" SET
             title = :title,
@@ -791,7 +878,7 @@ def upsert_recipe_profiling_trace(record: dict) -> None:
     }
 
     try:
-        _ensure_profiles_table_ready(create_table_sql, alter_table_sql, ensure_unique_index_sql)
+        _probe_profiles_table()
         with get_connection() as conn:
             tx = conn.begin()
             try:

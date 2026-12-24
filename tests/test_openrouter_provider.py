@@ -22,7 +22,9 @@ def test_parser_builds_openrouter_client(monkeypatch):
     chat.assert_called_once_with(
         model="openai/gpt-4o-mini",
         temperature=0.0,
-        max_retries=2,
+        # Bounded (RW-7): RW_LLM_TIMEOUT_S per attempt, RW_LLM_MAX_RETRIES retries.
+        timeout=30.0,
+        max_retries=1,
         max_tokens=parser._MAX_TOKENS,
         base_url="https://router.example/v1",
         api_key="test-key",
@@ -69,6 +71,8 @@ def test_weight_fallback_calls_openrouter(monkeypatch):
     openai_client.assert_called_once_with(
         base_url="https://router.example/v1",
         api_key="test-key",
+        timeout=30.0,
+        max_retries=1,
     )
     assert client.chat.completions.create.call_args.kwargs["model"] == (
         "openai/gpt-4o-mini"

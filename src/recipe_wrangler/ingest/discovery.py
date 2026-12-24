@@ -38,6 +38,30 @@ from recipe_wrangler.utils.recipe_url import RecipeUrlError, fetch_bounded
 
 logger = logging.getLogger(__name__)
 
+#: Longest include/exclude pattern accepted. A URL filter is a path fragment
+#: like ``/recipes/``; nothing legitimate needs more.
+MAX_PATTERN_LENGTH = 200
+
+# A group that contains a quantifier and is itself quantified -- ``(a+)+``,
+# ``(\w*)*``, ``(x|y+){2,}`` -- is what makes a backtracking regex take
+# exponential time on a crafted URL. Backreferences are refused too.
+_NESTED_QUANTIFIER = re.compile(r"\((?:[^()\\]|\\.)*[+*}](?:[^()\\]|\\.)*\)\s*[+*{]")
+_BACKREFERENCE = re.compile(r"\\[1-9]|\(\?P=")
+
+
+def compile_url_pattern(pattern: str | None) -> re.Pattern[str] | None:
+    """Compile a caller's include/exclude pattern, refusing ReDoS shapes (RW-13)."""
+    if not pattern:
+        return None
+    if len(pattern) > MAX_PATTERN_LENGTH:
+        raise ValueError(f"URL patterns are at most {MAX_PATTERN_LENGTH} characters")
+    if _NESTED_QUANTIFIER.search(pattern) or _BACKREFERENCE.search(pattern):
+        raise ValueError("URL patterns may not nest quantifiers or use backreferences")
+    try:
+        return re.compile(pattern, re.I)
+    except re.error as exc:
+        raise ValueError(f"not a valid pattern: {exc.msg}") from None
+
 MAX_DOCUMENT_BYTES = 10_000_000
 """Sitemaps are legitimately large; the spec's own ceiling is 50 MB."""
 
@@ -178,8 +202,8 @@ def discover(
     source vouches for its own pages; it does not vouch for a third party's,
     and following one would quietly attribute somebody else's recipes to it.
     """
-    include_re = re.compile(include, re.I) if include else None
-    exclude_re = re.compile(exclude, re.I) if exclude else None
+    include_re = compile_url_pattern(include)
+    exclude_re = compile_url_pattern(exclude)
 
     text, final = fetch_bounded(
         location, timeout=timeout,

@@ -1,15 +1,20 @@
-"""Caller identity and field-level redaction.
+"""Caller identity, authorization of writes, and field-level redaction.
 
-RecipeWrangler performs **no authentication and no authorization**. It is a
-ClusterIP service behind wisefood-api, which owns Keycloak, validates the token
-and decides who may call what. This module's job is narrower: read the identity
-wisefood-api has already established, attribute writes to it, and hide the
-fields a member should not see.
+RecipeWrangler is a ClusterIP service behind wisefood-api, which owns Keycloak,
+validates the token and decides who may call what. This module reads the
+identity wisefood-api established, attributes writes to it, refuses writes and
+console reads to anyone who is not an editor, and hides the fields a member
+should not see.
 
-The trust boundary matters. These headers are only trustworthy because the
-service is not directly reachable — anything that can set them can already
-reach the pod. If RecipeWrangler is ever exposed, this becomes spoofable and
-must be replaced with token verification, not patched.
+Where the identity comes from:
+
+* ``RECIPEWRANGLER_ASSERTION_SECRET`` set: only from a valid signed
+  ``X-WiseFood-Identity`` assertion (``api/assertion.py``). ``X-User-*`` headers
+  are ignored. No assertion means anonymous: reads work, writes are refused.
+* unset: from the plain ``X-User-*`` headers, as before. Those are spoofable by
+  any pod that can reach this one, so the service logs a warning at startup.
+  The authorization checks below still run; they are only as strong as the
+  headers.
 
 Two things are expert-only:
 
@@ -29,14 +34,17 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Iterable
 
-from fastapi import Header
+import logging
 
-# Headers wisefood-api must forward once it verifies the token.
-#
-# It does not forward them yet: `backend/recipewrangler.RECIPEWRANGLER` is a
-# plain httpx client that sends no identity at all. Until that changes every
-# caller here is anonymous, which is safe — creator is hidden and withdrawn
-# recipes stay hidden — just not useful.
+from fastapi import Depends, Header
+
+from recipe_wrangler.api import assertion
+from recipe_wrangler.api.exceptions import AuthenticationError, AuthorizationError
+
+logger = logging.getLogger(__name__)
+
+# Headers wisefood-api forwards once it has verified the token. Trusted only
+# while no assertion secret is configured.
 SUB_HEADER = "X-User-Sub"
 ROLES_HEADER = "X-User-Roles"
 USERNAME_HEADER = "X-User-Name"
@@ -54,6 +62,15 @@ USERNAME_HEADER = "X-User-Name"
 # disagreeing about who an expert is.
 PRIVILEGED_ROLES: frozenset[str] = frozenset({"admin", "expert", "agent"})
 
+# Roles allowed to change the corpus: create, edit, withdraw, restore, import,
+# and save a profile over a catalogue recipe. Exactly what wisefood-api's own
+# guard on those routes is (`auth("admin,expert")`); `agent` reads, it does
+# not write.
+EDITOR_ROLES: frozenset[str] = frozenset({"admin", "expert"})
+
+# The one role allowed to withdraw the whole corpus in one request.
+ADMIN_ROLES: frozenset[str] = frozenset({"admin"})
+
 # Fields stripped from responses for unprivileged callers.
 REDACTED_FIELDS: tuple[str, ...] = ("creator",)
 
@@ -65,10 +82,21 @@ class Caller:
     sub: str | None = None
     username: str | None = None
     roles: frozenset[str] = field(default_factory=frozenset)
+    member: str | None = None
+    #: Why a presented assertion was not trusted (logged, never shown in full).
+    auth_error: str | None = None
 
     @property
     def is_privileged(self) -> bool:
         return bool(self.roles & PRIVILEGED_ROLES)
+
+    @property
+    def is_editor(self) -> bool:
+        return bool(self.roles & EDITOR_ROLES)
+
+    @property
+    def is_admin(self) -> bool:
+        return bool(self.roles & ADMIN_ROLES)
 
     @property
     def creator_id(self) -> str | None:
@@ -115,13 +143,106 @@ def build_caller(
     )
 
 
+def caller_from_assertion(header_value: str | None, secret: str) -> Caller:
+    """The caller a signed assertion names; anonymous when absent or invalid.
+
+    An invalid assertion is not an error on its own: anonymous is the least a
+    caller can be, so reads keep working through a secret mismatch while every
+    write is refused. The reason is kept so the refusal can say why.
+    """
+    if not isinstance(header_value, str) or not header_value:
+        return ANONYMOUS
+    try:
+        identity = assertion.verify(header_value, secret)
+    except assertion.AssertionInvalid as exc:
+        logger.warning("identity assertion rejected: %s", exc.reason)
+        return Caller(auth_error=exc.reason)
+    return Caller(sub=identity.sub, roles=identity.roles, member=identity.member)
+
+
 def get_caller(
     x_user_sub: str | None = Header(None, alias=SUB_HEADER),
     x_user_roles: str | None = Header(None, alias=ROLES_HEADER),
     x_user_name: str | None = Header(None, alias=USERNAME_HEADER),
+    x_wisefood_identity: str | None = Header(None, alias=assertion.HEADER),
 ) -> Caller:
-    """FastAPI dependency resolving the caller from upstream headers."""
+    """FastAPI dependency resolving the caller.
+
+    With an assertion secret configured, only the signed assertion counts and
+    the plain headers are ignored; without one, the plain headers are used.
+    """
+    secret = assertion.configured_secret()
+    if secret:
+        return caller_from_assertion(x_wisefood_identity, secret)
     return build_caller(sub=x_user_sub, roles=x_user_roles, username=x_user_name)
+
+
+def as_caller(value: object) -> Caller:
+    """``value`` when it is a Caller, else anonymous.
+
+    For handlers that are also called directly (tests, the ingest pipeline):
+    outside dependency injection an omitted ``caller`` is the ``Depends``
+    marker, never a Caller, and must not be mistaken for one.
+    """
+    return value if isinstance(value, Caller) else ANONYMOUS
+
+
+def _refuse(caller: Caller, detail: str) -> None:
+    if caller.auth_error:
+        raise AuthenticationError(
+            detail="The identity assertion was not accepted.",
+            extra={"title": "InvalidIdentityAssertion", "reason": caller.auth_error},
+        )
+    if not caller.sub and not caller.roles:
+        raise AuthenticationError(detail=detail)
+    raise AuthorizationError(detail=detail)
+
+
+def require_editor(caller: Caller, detail: str = "This action needs an admin or expert.") -> Caller:
+    """Refuse anyone but an admin or expert: 401 when anonymous, 403 otherwise."""
+    caller = as_caller(caller)
+    if not caller.is_editor:
+        _refuse(caller, detail)
+    return caller
+
+
+def require_privileged(caller: Caller, detail: str = "This needs a console role.") -> Caller:
+    """Refuse anyone without a console role (admin, expert, agent)."""
+    caller = as_caller(caller)
+    if not caller.is_privileged:
+        _refuse(caller, detail)
+    return caller
+
+
+def require_admin(caller: Caller, detail: str = "This action needs an admin.") -> Caller:
+    caller = as_caller(caller)
+    if not caller.is_admin:
+        _refuse(caller, detail)
+    return caller
+
+
+def get_editor(caller: Caller = Depends(get_caller)) -> Caller:
+    """Dependency form of :func:`require_editor`."""
+    return require_editor(caller)
+
+
+def identity_mode() -> str:
+    """``assertion`` or ``headers``: where callers' identity is read from."""
+    return "assertion" if assertion.configured_secret() else "headers"
+
+
+def log_identity_mode() -> None:
+    """Say at startup how far caller identity can be trusted."""
+    if identity_mode() == "assertion":
+        logger.info("caller identity: signed %s assertions only", assertion.HEADER)
+        return
+    logger.warning(
+        "caller identity: %s is not set, so roles are read from the plain X-User-* "
+        "headers, which any pod that can reach this service can set. Set it (shared "
+        "with wisefood-api) to accept only signed %s assertions.",
+        assertion.SECRET_ENV,
+        assertion.HEADER,
+    )
 
 
 def redact(payload: Any, caller: Caller) -> Any:

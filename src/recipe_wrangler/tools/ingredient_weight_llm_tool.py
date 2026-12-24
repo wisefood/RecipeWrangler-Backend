@@ -7,6 +7,7 @@ import re
 from langchain.tools import tool
 from groq import Groq
 import openai
+from recipe_wrangler.utils.llm_limits import llm_max_retries, llm_timeout
 from recipe_wrangler.utils.env_loader import load_runtime_env
 from recipe_wrangler.utils.model_registry import from_env
 
@@ -69,7 +70,7 @@ def _call_groq(model_name: str, ingredient: str, parsed_quantity: Any, parsed_un
     api_key = os.getenv("GROQ_API_KEY")
     if not api_key:
         raise ValueError("GROQ_API_KEY is not set.")
-    client = Groq(api_key=api_key)
+    client = Groq(api_key=api_key, timeout=llm_timeout(), max_retries=llm_max_retries())
     completion = client.chat.completions.create(
         model=model_name,
         temperature=0.0,
@@ -85,7 +86,7 @@ def _call_groq(model_name: str, ingredient: str, parsed_quantity: Any, parsed_un
 def _call_vllm(model_name: str, ingredient: str, parsed_quantity: Any, parsed_unit: str) -> str:
     base_url = os.getenv("VLLM_BASE_URL", "http://localhost:8007/v1")
     api_key = os.getenv("VLLM_API_KEY", "none")
-    client = openai.OpenAI(base_url=base_url, api_key=api_key)
+    client = openai.OpenAI(base_url=base_url, api_key=api_key, timeout=llm_timeout(), max_retries=llm_max_retries())
     completion = client.chat.completions.create(
         model=model_name,
         temperature=0.0,
@@ -113,6 +114,8 @@ def _call_openrouter(
             "https://openrouter.ai/api/v1",
         ),
         api_key=api_key,
+        timeout=llm_timeout(),
+        max_retries=llm_max_retries(),
     )
     completion = client.chat.completions.create(
         model=model_name,

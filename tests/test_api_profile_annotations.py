@@ -95,7 +95,10 @@ def test_a_failed_annotation_leaves_the_profile_intact(profiled, monkeypatch):
 
     assert out["message"] == "Success"
     assert out["title"] == "Chicken Tikka Masala"
-    assert out["annotations_warning"] == "Annotation failed: model_not_found"
+    # A fixed sentence: the provider's error text (hosts, request bodies) is
+    # logged, never returned (RW-12).
+    assert out["annotations_warning"] == "Annotation failed."
+    assert "model_not_found" not in str(out)
     for facet in annotation.MODEL_FACETS:
         assert facet not in out
 

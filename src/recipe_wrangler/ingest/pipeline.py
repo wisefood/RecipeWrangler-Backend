@@ -7,12 +7,10 @@ indexes Elasticsearch — turns each one into a recipe. None of that is new.
 What is new is that the three are connected, so importing a source is a
 request rather than a script somebody writes.
 
-Async rather than threaded, deliberately. `recipe_create` is a coroutine and
-the profiling underneath it reaches Postgres, Neo4j and Elasticsearch through
-the application's own clients; running it from a worker thread would mean a
-second event loop touching connections that belong to the first. The blocking
-parts — fetching pages — go to a thread instead, which is the direction that
-is safe.
+The run itself is a coroutine on the event loop; every blocking part —
+fetching pages, saving progress, and the create-and-profile chain, which is
+plain synchronous code against Postgres, Neo4j and Elasticsearch — goes to a
+worker thread, so a running import never stalls other requests.
 """
 
 from __future__ import annotations
@@ -82,16 +80,24 @@ async def run_import(
         status="running", stage="discovering", dry_run=dry_run,
         started_by=started_by,
     )
-    runs.save(state)
+    await asyncio.to_thread(runs.save, state)
 
     try:
         found = await asyncio.to_thread(
             discovery.discover, location,
             include=include, exclude=exclude, limit=limit)
     except Exception as exc:  # noqa: BLE001
+        # The exception type only: its text can carry hosts, URLs and
+        # response bodies, and run state is shown in the console (RW-12).
+        logger.warning("source import %s: discovery failed", run_id, exc_info=True)
         state.status = "failed"
-        state.error = f"{type(exc).__name__}: {exc}"[:400]
-        runs.save(state, finished=True)
+        # RecipeUrlError messages are this service's own sentences ("Recipe
+        # host could not be resolved"); anything else shows only its type.
+        state.error = (
+            str(exc)[:400] if isinstance(exc, RecipeUrlError)
+            else f"discovery failed ({type(exc).__name__})"
+        )
+        await asyncio.to_thread(runs.save, state, finished=True)
         return state.__dict__
 
     state.discovered = len(found.urls)
@@ -100,14 +106,14 @@ async def run_import(
         "truncated": found.truncated, "documents": found.sources[:10],
     }
     state.stage = "reading"
-    runs.save(state)
+    await asyncio.to_thread(runs.save, state)
 
     if not found.urls:
         state.status = "failed"
         state.error = (
             f"{found.kind} held {found.considered} URLs and none matched. "
             f"Check the include pattern, or point at a sitemap that lists recipes.")
-        runs.save(state, finished=True)
+        await asyncio.to_thread(runs.save, state, finished=True)
         return state.__dict__
 
     robots = _robots() if respect_robots else None
@@ -152,20 +158,20 @@ async def run_import(
             except Exception as exc:  # noqa: BLE001 — one page is not the import
                 logger.warning("source import: %s failed", url, exc_info=True)
                 state.failed += 1
-                key = f"{type(exc).__name__}: {exc}"[:80]
+                key = f"profiling failed ({type(exc).__name__})"
                 reasons[key] = reasons.get(key, 0) + 1
 
         state.detail["reasons"] = dict(
             sorted(reasons.items(), key=lambda kv: -kv[1])[:10])
         state.detail["samples"] = samples
         if index % FLUSH_EVERY == 0:
-            runs.save(state)
+            await asyncio.to_thread(runs.save, state)
         if delay:
             await asyncio.sleep(delay)
 
     state.status = "succeeded"
     state.stage = "done"
-    runs.save(state, finished=True)
+    await asyncio.to_thread(runs.save, state, finished=True)
     return state.__dict__
 
 
@@ -176,14 +182,22 @@ def _default_create(started_by: str | None):
     be exercised without the API: every test below passes its own
     `create_recipe`, and this is only what production uses.
     """
+    from starlette.concurrency import run_in_threadpool
+
+    from recipe_wrangler.api.guards import wait_for_model_budget
     from recipe_wrangler.api.identity import Caller
-    from recipe_wrangler.api.routers.recipes import recipe_create
+    from recipe_wrangler.api.routers.recipes import _recipe_create_sync
     from recipe_wrangler.schemas.models import RecipeCreateRequest
 
     caller = Caller(sub=started_by, roles=frozenset({"admin"}))
 
     async def create(recipe: dict[str, Any], region: str):
-        return await recipe_create(
+        # Each recipe is annotated by the model: an import draws on its own
+        # share of the model budget and waits for it, so a 5,000-URL run
+        # cannot use up the quota interactive search and analysis need.
+        await wait_for_model_budget(f"ingest:{started_by or 'anonymous'}", 1, feature="ingest_annotation")
+        return await run_in_threadpool(
+            _recipe_create_sync,
             RecipeCreateRequest(
                 title=recipe["title"],
                 ingredients=recipe["ingredients"],
@@ -200,12 +214,26 @@ def _default_create(started_by: str | None):
     return create
 
 
+_CAPACITY_MESSAGE = (
+    f"{MAX_CONCURRENT_RUNS} source imports are already running, which is "
+    f"the limit. Each one is profiling recipes, and that is the expensive "
+    f"part of this service.")
+
+
 def check_capacity() -> None:
+    """A cheap early refusal; `claim_run` is the check that actually holds."""
     if runs.active_count() >= MAX_CONCURRENT_RUNS:
-        raise ImportRefused(
-            f"{MAX_CONCURRENT_RUNS} source imports are already running, which is "
-            f"the limit. Each one is profiling recipes, and that is the expensive "
-            f"part of this service.")
+        raise ImportRefused(_CAPACITY_MESSAGE)
+
+
+def claim_run(state: "runs.RunState") -> None:
+    """Record a new run, refusing atomically when the limit is reached.
+
+    `check_capacity()` followed by `runs.create()` let two concurrent starts
+    both see one free slot (RW-14).
+    """
+    if not runs.create_if_capacity(state, MAX_CONCURRENT_RUNS):
+        raise ImportRefused(_CAPACITY_MESSAGE)
 
 
 def resolve_source(slug: str | None):

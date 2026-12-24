@@ -14,6 +14,7 @@ from langchain_groq import ChatGroq
 from langchain_openai import ChatOpenAI
 from pydantic import BaseModel, Field, ValidationError
 
+from recipe_wrangler.utils.llm_limits import llm_max_retries, llm_timeout
 from recipe_wrangler.schemas import RecipeState
 from recipe_wrangler.utils.seasoning_quantities import salt_and_pepper_parts as _salt_and_pepper_parts
 from recipe_wrangler.utils.model_registry import from_env
@@ -79,7 +80,8 @@ def _parser_llm(model_name: str, max_tokens: int | None = None):
         llm = ChatOpenAI(
             model=model_name,
             temperature=0.0,
-            max_retries=2,
+            timeout=llm_timeout(),
+            max_retries=llm_max_retries(),
             max_tokens=max_tokens,
             base_url=os.getenv("VLLM_BASE_URL", "http://localhost:8007/v1"),
             api_key=os.getenv("VLLM_API_KEY", "none"),
@@ -92,7 +94,8 @@ def _parser_llm(model_name: str, max_tokens: int | None = None):
         llm = ChatOpenAI(
             model=model_name,
             temperature=0.0,
-            max_retries=2,
+            timeout=llm_timeout(),
+            max_retries=llm_max_retries(),
             max_tokens=max_tokens,
             base_url=os.getenv(
                 "OPENROUTER_BASE_URL",
@@ -105,7 +108,8 @@ def _parser_llm(model_name: str, max_tokens: int | None = None):
         llm = ChatGroq(
             model=model_name,
             temperature=0.0,
-            max_retries=2,
+            timeout=llm_timeout(),
+            max_retries=llm_max_retries(),
             max_tokens=max_tokens,
         )
         method = (

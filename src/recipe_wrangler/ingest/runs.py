@@ -74,15 +74,57 @@ _ensured = False
 
 
 def ensure_table() -> None:
-    """Create the table on first use. Idempotent, and cheap after the first."""
+    """Create the table. Idempotent; run at startup, never from a request.
+
+    It used to run on every call, DDL on the request path (RW-9). The
+    application's startup schema step calls it once (`utils/schema_setup`);
+    a deployment whose migrations own the table switches that step off.
+    """
     global _ensured
     if _ensured:
         return
     with get_engine().begin() as conn:
+        conn.execute(text("SET LOCAL statement_timeout = 0"))
         for statement in _DDL.strip().split(";\n"):
             if statement.strip():
                 conn.execute(text(statement))
     _ensured = True
+
+
+#: Serialises "count the active runs, then insert one" across processes, so
+#: two concurrent starts cannot both see one free slot (RW-14).
+_CAPACITY_LOCK_KEY = 0x52575F494E47  # "RW_ING"
+
+
+def create_if_capacity(state: "RunState", max_active: int) -> bool:
+    """Insert ``state`` only while fewer than ``max_active`` runs are in flight.
+
+    The count and the insert happen in one transaction under an advisory
+    lock; a run whose heartbeat stopped more than STALL_AFTER_SECONDS ago does
+    not count, the same rule `active_count` applies when reading.
+    """
+    with get_engine().begin() as conn:
+        conn.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": _CAPACITY_LOCK_KEY})
+        active = conn.execute(text(f"""
+            SELECT count(*) FROM {TABLE}
+            WHERE status IN ('queued', 'running')
+              AND (heartbeat_at IS NULL
+                   OR heartbeat_at > now() - make_interval(secs => :stall))
+        """), {"stall": STALL_AFTER_SECONDS}).scalar() or 0
+        if int(active) >= max_active:
+            return False
+        conn.execute(text(f"""
+            INSERT INTO {TABLE} (id, source_slug, location, status, stage,
+                                 dry_run, started_by, heartbeat_at)
+            VALUES (:id, :source_slug, :location, :status, :stage,
+                    :dry_run, :started_by, now())
+        """), {
+            "id": state.id, "source_slug": state.source_slug,
+            "location": state.location, "status": state.status,
+            "stage": state.stage, "dry_run": state.dry_run,
+            "started_by": state.started_by,
+        })
+    return True
 
 
 def new_run_id() -> str:
@@ -110,7 +152,6 @@ class RunState:
 
 
 def create(state: RunState) -> None:
-    ensure_table()
     with get_engine().begin() as conn:
         conn.execute(text(f"""
             INSERT INTO {TABLE} (id, source_slug, location, status, stage,
@@ -128,7 +169,6 @@ def create(state: RunState) -> None:
 def save(state: RunState, *, finished: bool = False) -> None:
     """Flush progress. Never raises — reporting must not kill an import."""
     try:
-        ensure_table()
         with get_engine().begin() as conn:
             conn.execute(text(f"""
                 UPDATE {TABLE} SET
@@ -169,7 +209,6 @@ def _row_to_dict(row) -> dict[str, Any]:
 
 
 def get(run_id: str) -> dict[str, Any] | None:
-    ensure_table()
     with get_engine().connect() as conn:
         row = conn.execute(
             text(f"SELECT * FROM {TABLE} WHERE id = :id"), {"id": run_id}
@@ -178,7 +217,6 @@ def get(run_id: str) -> dict[str, Any] | None:
 
 
 def recent(limit: int = 20) -> list[dict[str, Any]]:
-    ensure_table()
     with get_engine().connect() as conn:
         rows = conn.execute(text(
             f"SELECT * FROM {TABLE} ORDER BY created_at DESC LIMIT :limit"

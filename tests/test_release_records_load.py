@@ -78,11 +78,14 @@ def test_usage_counts_once_for_concurrent_callers(monkeypatch):
         time.sleep(0.2)
         return {'x': 1}
 
-    simulate._usage.cache_clear()
-    monkeypatch.setattr(simulate, '_usage', simulate.lru_cache(maxsize=4)(slow_count))
-    threads = [threading.Thread(target=simulate.usage, args=('r1',)) for _ in range(3)]
+    # The warmup and the background loader count through load_usage, one at a
+    # time; requests never wait on it (they get NotReady, see test_adaptation_bounds).
+    monkeypatch.setattr(simulate, '_USAGE', {})
+    monkeypatch.setattr(simulate, '_count_usage', slow_count)
+    threads = [threading.Thread(target=simulate.load_usage, args=('r1',)) for _ in range(3)]
     for t in threads:
         t.start()
     for t in threads:
         t.join()
     assert calls == ['r1']
+    assert simulate.usage('r1') == {'x': 1}

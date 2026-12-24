@@ -2,11 +2,70 @@
 
 from __future__ import annotations
 
-from typing import Any, List, Literal, Optional
+import json
+import os
+from typing import Annotated, Any, List, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .models import ComparisonConstraints
+
+#: More allergens than this is not a person's profile (there are 15 identifiers).
+MAX_ALLERGENS = 30
+MAX_ALLERGEN_CHARS = 64
+#: A recipe has fewer lines than this; /simulate checks each against the recipe too.
+MAX_EDITS = 100
+#: The heaviest line a user may set in /simulate: 10 kg. 1e308 g once reached
+#: round() as infinity and answered 500.
+MAX_EDIT_GRAMS = 10_000
+MAX_DIRECTIONS = 200
+MAX_DIRECTION_CHARS = 4_000
+
+
+def _analysis_max_bytes() -> int:
+    try:
+        return int(os.getenv("RW_ADAPT_ANALYSIS_MAX_BYTES", "2000000"))
+    except ValueError:
+        return 2_000_000
+
+
+def adaptation_allergens(values: list[str] | None) -> list[str]:
+    """A user's allergens as canonical identifiers, for the adaptation engines.
+
+    The engines detect only the 15 canonical allergens (the EU groups plus
+    wheat), so a name the vocabulary does not know can never match anything
+    they find: it changes no answer. It used to be kept anyway, as part of the
+    live-run key, so ``allergens=x1,x2,...`` could queue an unbounded backlog
+    of identical runs (RW-4). Known names and aliases fold to their
+    identifiers; unknown names are dropped, or refused with a 422 when
+    ``RW_REJECT_UNKNOWN_ALLERGENS`` is set (the UI still forwards members'
+    free-text allergies, so refusing is opt-in). Too many, or too long, is a 422.
+    """
+    from recipe_wrangler.utils.food_ontology import canonical_allergen_ids
+
+    values = list(values or [])
+    if len(values) > MAX_ALLERGENS:
+        raise ValueError(f"at most {MAX_ALLERGENS} allergens")
+    strict = os.getenv("RW_REJECT_UNKNOWN_ALLERGENS", "").strip().lower() in {"1", "true", "yes", "on"}
+    out: list[str] = []
+    unknown: list[str] = []
+    for value in values:
+        text = str(value or "").strip()
+        if not text:
+            continue
+        if len(text) > MAX_ALLERGEN_CHARS:
+            raise ValueError(f"allergen names are at most {MAX_ALLERGEN_CHARS} characters")
+        ids = canonical_allergen_ids(text)
+        if ids is None:
+            unknown.append(text)
+            continue
+        out.extend(i for i in ids if i not in out)
+    if unknown and strict:
+        raise ValueError("unknown allergen: use one of the EU allergen groups (e.g. milk, gluten, tree_nut)")
+    return out
+
+
+AdaptationAllergens = Annotated[List[str], AfterValidator(adaptation_allergens)]
 
 
 Region = Literal["IE", "HU", "EU", "SI"]
@@ -60,7 +119,7 @@ class SmallGainRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     region: Region
-    allergens: list[str] = Field(default_factory=list, description="User's allergens (e.g. milk, gluten, nuts); no swap may contain them.")
+    allergens: AdaptationAllergens = Field(default_factory=list, description="User's allergens (e.g. milk, gluten, nuts); no swap may contain them.")
     diet: Literal["vegan", "vegetarian", "pescatarian"] | None = Field(None, description="User's diet; no swap may break it.")
 
 
@@ -71,11 +130,30 @@ class AnalysedRecipeRequest(BaseModel):
     mode: AdaptMode | None = Field(None, description="Default `combined`. Not with `goals`.")
     goals: list[Goal] | None = Field(None, description="What the user wants: nutrition, sustainability and/or cost (cheaper). Replaces `mode`; with cost, a goal left out does not get worse.")
     region: Region
-    allergens: list[str] = Field(default_factory=list, description="User's allergens; no swap may contain them.")
+    allergens: AdaptationAllergens = Field(default_factory=list, description="User's allergens; no swap may contain them.")
     diet: Literal["vegan", "vegetarian", "pescatarian"] | None = None
     cost: Literal["any", "same", "cheaper"] = "any"
     time: Literal["any", "same", "faster"] = "any"
     analysis: dict = Field(..., description="The unchanged response of POST /api/v1/recipes/profile, for the same region.")
+
+    @field_validator("analysis")
+    @classmethod
+    def _bounded_analysis(cls, value):  # noqa: N805
+        """The whole analysis is copied into the trace and hashed: bound it (RW-5)."""
+        directions = value.get("directions")
+        if isinstance(directions, list) and (
+            len(directions) > MAX_DIRECTIONS
+            or any(isinstance(d, str) and len(d) > MAX_DIRECTION_CHARS for d in directions)
+        ):
+            raise ValueError(f"analysis.directions: at most {MAX_DIRECTIONS} steps of {MAX_DIRECTION_CHARS} characters")
+        # ingredients: the adapter refuses more than 100 lines itself ('analysis_incomplete').
+        try:
+            size = len(json.dumps(value, separators=(",", ":"), default=str))
+        except (TypeError, ValueError):
+            raise ValueError("analysis is not JSON") from None
+        if size > _analysis_max_bytes():
+            raise ValueError("analysis is too large; send the /profile response unchanged")
+        return value
 
     @model_validator(mode="after")
     def _resolve(self):
@@ -85,17 +163,18 @@ class AnalysedRecipeRequest(BaseModel):
 
 class SimulationEdit(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    position: int
+    position: int = Field(..., ge=0, le=10_000)
     op: Literal["swap", "grams", "remove"]
-    candidate_id: Optional[str] = Field(None, description="For 'swap': a food from GET /simulate/foods.")
-    weight_g: Optional[float] = Field(None, ge=0, description="New grams; a swap keeps the old weight when omitted.")
+    candidate_id: Optional[str] = Field(None, max_length=200, description="For 'swap': a food from GET /simulate/foods.")
+    weight_g: Optional[float] = Field(None, ge=0, le=MAX_EDIT_GRAMS, allow_inf_nan=False,
+                                      description="New grams (at most 10 kg); a swap keeps the old weight when omitted.")
 
 
 class SimulationRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     region: Region
-    edits: List[SimulationEdit] = Field(default_factory=list)
-    allergens: list[str] = Field(default_factory=list, description="User's allergens; a swap that adds one is reported, not blocked.")
+    edits: List[SimulationEdit] = Field(default_factory=list, max_length=MAX_EDITS)
+    allergens: AdaptationAllergens = Field(default_factory=list, description="User's allergens; a swap that adds one is reported, not blocked.")
     diet: Literal["vegan", "vegetarian", "pescatarian"] | None = Field(None, description="User's diet; a swap that breaks it is reported.")
 
 

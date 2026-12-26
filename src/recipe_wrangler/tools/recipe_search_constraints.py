@@ -640,8 +640,14 @@ class RecipeConstraintExtractor:
             or "json_schema" in message
         )
 
+    @classmethod
+    def _parse_constraints_json_text(cls, raw_text: str) -> dict[str, Any]:
+        parsed = cls._try_parse_constraints_json_text(raw_text)
+        return parsed if parsed is not None else _empty_constraints()
+
     @staticmethod
-    def _parse_constraints_json_text(raw_text: str) -> dict[str, Any]:
+    def _try_parse_constraints_json_text(raw_text: str) -> dict[str, Any] | None:
+        """The model's JSON answer, or None when it did not give a valid one."""
         candidates = [str(raw_text or "").strip()]
         text = candidates[0]
         if text:
@@ -658,20 +664,31 @@ class RecipeConstraintExtractor:
                 return ExtractConstraintsOutput.model_validate(payload).model_dump()
             except Exception:
                 continue
-        return _empty_constraints()
+        return None
 
     def _extract_constraints_with_json_text(
         self,
         question: str,
         schema_text: str,
     ) -> dict[str, Any]:
+        return self._json_text_reading(question, schema_text)[0]
+
+    def _json_text_reading(
+        self,
+        question: str,
+        schema_text: str,
+    ) -> tuple[dict[str, Any], bool]:
+        """The JSON-text chain's reading, and whether the model really gave one."""
         try:
             raw = self.extract_constraints_json_chain.invoke(
                 {"question": question, "schema": schema_text}
             )
         except Exception:
-            return _empty_constraints()
-        return self._parse_constraints_json_text(raw)
+            return _empty_constraints(), False
+        parsed = self._try_parse_constraints_json_text(raw)
+        if parsed is None:
+            return _empty_constraints(), False
+        return parsed, True
 
     def extract_state(self, state: Mapping[str, Any]) -> dict[str, Any]:
         """Return the state fragment consumed by both recipe-search backends."""
@@ -679,6 +696,11 @@ class RecipeConstraintExtractor:
         schema_text = EXTRACT_CONSTRAINTS_SCHEMA_CONTEXT
         question = str(state.get("question") or "")
         constraints = _empty_constraints()
+        # Whether a model actually answered. Both chains swallow their errors
+        # and fall back to empty constraints plus regex heuristics, so without
+        # this a provider outage looks like a question with nothing in it, and
+        # the search cache would keep that non-answer for a week.
+        model_answered = False
 
         if self._structured_extraction_enabled:
             try:
@@ -686,15 +708,16 @@ class RecipeConstraintExtractor:
                     {"question": question, "schema": schema_text}
                 )
                 constraints = extracted.model_dump()
+                model_answered = True
             except Exception as exc:
                 if self._is_unsupported_response_format_error(exc):
                     self._structured_extraction_enabled = False
-                constraints = self._extract_constraints_with_json_text(
+                constraints, model_answered = self._json_text_reading(
                     question,
                     schema_text,
                 )
         else:
-            constraints = self._extract_constraints_with_json_text(
+            constraints, model_answered = self._json_text_reading(
                 question,
                 schema_text,
             )
@@ -739,4 +762,5 @@ class RecipeConstraintExtractor:
             "query_constraints": constraints,
             "exclude_allergens": state.get("exclude_allergens"),
             "steps": ["extract_constraints"],
+            "model_answered": model_answered,
         }

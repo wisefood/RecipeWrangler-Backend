@@ -146,7 +146,9 @@ class TestTheListCannotGoStaleAgain:
 
         from recipe_wrangler.api.routers import recipes
 
-        source = inspect.getsource(recipes.recipe_search)
+        # The search body moved out of the route when /search/stream was added
+        # (the route is now checks + run); base_constraints is built there.
+        source = inspect.getsource(recipes._run_recipe_query)
         start = source.index("base_constraints = dict(")
         body = source[start:]
         # Cut at the closing paren of the dict( call, tracking depth.

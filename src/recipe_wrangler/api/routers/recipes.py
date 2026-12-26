@@ -9,19 +9,23 @@ import os
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping
 from uuid import uuid4
 
 import re
 import requests
 from fastapi import APIRouter, BackgroundTasks, Depends, Query
 from starlette.concurrency import run_in_threadpool
+from starlette.responses import StreamingResponse
 
+from recipe_wrangler.api import obs_context
 from recipe_wrangler.api.error_mapping import map_dependency_error
 from recipe_wrangler.api.exceptions import (
+    APIException,
     ConflictError,
     DataError,
     InternalError,
@@ -35,6 +39,7 @@ from recipe_wrangler.utils.http_pool import get_http_session, post_query_with_re
 
 from recipe_wrangler.api.activity import report_search
 from recipe_wrangler.api.guards import PROFILE_GATE, charge_model_calls
+from recipe_wrangler.api.sse import SSE_HEADERS, Emit, StreamEvent, sse_frames
 from recipe_wrangler.api.identity import (
     Caller,
     as_caller,
@@ -57,6 +62,12 @@ from recipe_wrangler.tools.es_recipe_search import (
     ResultWindowExceededError,
     normalize_recipe_title,
     search_recipes_es,
+)
+from recipe_wrangler.tools.extraction_cache import (
+    EXTRACTION_CACHE,
+    cache_key as extraction_cache_key,
+    enabled as extraction_cache_enabled,
+    remember_reading,
 )
 from recipe_wrangler.tools.recipe_search_constraints import (
     resolve_ingredient_allergen_conflicts,
@@ -2139,6 +2150,214 @@ def question_yielded_nothing(question_signals: Mapping[str, Any]) -> bool:
     )
 
 
+@dataclass
+class _PreparedSearch:
+    """What the checks before a search decided (see ``_prepare_recipe_search``)."""
+
+    caller: Caller
+    question: str
+    #: An unconfigured request (no question, no filters): the random landing list.
+    landing: bool
+    #: The model's earlier reading of this question, from the extraction
+    #: cache: when set, the search makes no model call and was not charged.
+    reading: dict[str, Any] | None = None
+    #: Where a fresh reading of this question is cached (None: cache off).
+    cache_key: str | None = None
+
+
+@dataclass
+class _SearchOutcome:
+    """The ``/search`` response body, plus what the stream also reports."""
+
+    body: dict[str, Any]
+    relaxed: bool = False
+    lexical_fallback: bool = False
+
+
+#: ``step(id, status, **fields)``: told as each stage of a search starts and
+#: ends. Called on the event loop between awaits, never from a worker thread.
+StepSink = Callable[..., None]
+
+
+def _no_step(step_id: str, status: str, **fields: Any) -> None:
+    return None
+
+
+def _safe_step(step: StepSink | None) -> StepSink:
+    """A sink that can never break the search it is watching."""
+    if step is None:
+        return _no_step
+
+    def emit(step_id: str, status: str, **fields: Any) -> None:
+        try:
+            step(step_id, status, **fields)
+        except Exception:  # noqa: BLE001 - progress reporting is best effort
+            logger.warning("recipe_search step sink failed at %s/%s", step_id, status, exc_info=True)
+
+    return emit
+
+
+def _reading_cache_key(question: str) -> str | None:
+    """The extraction-cache key for this question under the configured model."""
+    if not extraction_cache_enabled():
+        return None
+    try:
+        settings = get_settings()
+        return extraction_cache_key(
+            question,
+            source=settings.search_llm_source,
+            model=settings.search_main_model,
+            temperature=settings.search_temperature,
+        )
+    except Exception:  # noqa: BLE001 - the cache must never stop a search
+        logger.warning("nlq_cache key unavailable; searching without the cache", exc_info=True)
+        return None
+
+
+def _extract_and_remember(extractor: Any, question: str, key: str | None) -> dict[str, Any]:
+    """Read the question with the model, and cache the reading if a model gave it.
+
+    Runs in the worker thread, so a reading the model finishes after the
+    stream was cancelled (deadline, client gone) is still kept: it was paid
+    for, and the retry that usually follows gets it at once.
+    """
+    result = extractor.run_extract_constraints(question)
+    try:
+        remember_reading(key, result)
+    except Exception:  # noqa: BLE001 - never fail a search over the cache
+        logger.warning("nlq_cache store failed", exc_info=True)
+    return result
+
+
+async def _prepare_recipe_search(payload: RecipeSearchRequest, caller: object) -> _PreparedSearch:
+    """Everything that may refuse a search, done before any of it runs.
+
+    Access (``include_disabled`` needs a console role) and the model budget.
+    The stream runs this before its response starts, so a refusal is still an
+    ordinary 401/403/429 and not an event after a 200.
+
+    The budget is charged only when the model will really be called: a
+    question whose reading is already cached (a later page, a repeat search)
+    costs no model call and no budget.
+    """
+    caller = as_caller(caller)
+    if payload.include_disabled:
+        require_privileged(caller, "Withdrawn recipes are visible to the console only.")
+    question = str(payload.question or "").strip()
+    # Only an unconfigured request may bypass deterministic constraint handling.
+    landing = not question and not payload.model_dump(exclude_defaults=True, exclude={"question"})
+    reading: dict[str, Any] | None = None
+    key: str | None = None
+    if question:
+        key = _reading_cache_key(question)
+        if key:
+            reading = EXTRACTION_CACHE.get_local(key)
+            if reading is None:
+                reading = await run_in_threadpool(EXTRACTION_CACHE.get_remote, key)
+        if reading is None:
+            # One extractor call per question: counted against the model budget.
+            charge_model_calls(caller, 1, feature="recipe_search")
+    return _PreparedSearch(
+        caller=caller, question=question, landing=landing, reading=reading, cache_key=key
+    )
+
+
+def _understood(
+    constraints: Mapping[str, Any],
+    question_signals: Mapping[str, Any],
+    title_query: str | None,
+    lexical_fallback: bool,
+) -> dict[str, Any]:
+    """How the question was read, for the stream's ``understand`` step.
+
+    Only what the *question* yielded (after the course, mood and cuisine
+    recovery), never the caller's chips or profile: those are reported by the
+    ``needs`` step, and a member's allergies are not something the question
+    "said". Facet values come from the closed vocabularies the UI already labels.
+    """
+    title_only = (constraints.get("search_intent") or "constraints") == "title"
+
+    def values(key: str) -> list[Any]:
+        return list(question_signals.get(key) or [])
+
+    out: dict[str, Any] = {
+        "intent": constraints.get("search_intent") or "constraints",
+        "diet": values("diet_tags"),
+        "dish_types": values("dish_types"),
+        "ingredients": values("include_ingredients"),
+        "excluded": [] if title_only else list(constraints.get("excluded_ingredients") or []),
+        "cuisines": values("cuisines"),
+        "moods": values("moods"),
+        # Additive (not needed by the step line, there for richer chips).
+        "allergens": [] if title_only else list(constraints.get("allergens") or []),
+        "convenience": values("convenience"),
+        "food_groups": values("food_groups"),
+        "flavor_profiles": values("flavor_profiles"),
+        "nutrition_claims": values("nutrition_claims"),
+        "nutri_scores": values("nutri_scores"),
+        "sources": values("sources"),
+        "lexical_fallback": bool(lexical_fallback),
+    }
+    if title_query:
+        out["title"] = title_query
+    if question_signals.get("max_duration_minutes") is not None:
+        out["max_minutes"] = question_signals["max_duration_minutes"]
+    if question_signals.get("min_servings") is not None:
+        out["min_servings"] = question_signals["min_servings"]
+    return out
+
+
+def _needs(payload: RecipeSearchRequest, exclude_allergens: list[str]) -> dict[str, Any]:
+    """The caller's own requirements (profile allergies, diets, disliked foods)."""
+    return {
+        "allergens": len(dict.fromkeys(exclude_allergens)),
+        "diets": list(dict.fromkeys([*payload.diet_tags, *payload.require_diet_tags])),
+        "excluded_ingredients": len(dict.fromkeys(payload.exclude_ingredients or [])),
+    }
+
+
+#: Active-recipe count for the "Searching 7,6xx recipes" step, cached in-process.
+_CATALOG_COUNT_TTL_S = 600.0
+_CATALOG_COUNT_FAILED_TTL_S = 60.0
+_catalog_count_lock = threading.Lock()
+_catalog_count_cache: tuple[float, int | None] | None = None
+
+
+def _catalog_count() -> int | None:
+    """The number of active recipes (what ``/recipes/count`` returns), or None.
+
+    Cached for ten minutes, and a failure for one, so the step never costs an
+    Elasticsearch round trip per search. Never raises: the step simply omits
+    the number.
+    """
+    global _catalog_count_cache  # noqa: PLW0603
+    now = time.monotonic()
+    with _catalog_count_lock:
+        cached = _catalog_count_cache
+        if cached is not None and cached[0] > now:
+            return cached[1]
+    try:
+        total: int | None = int(recipe_entity().count(recipe_entity().es.active_query()))
+        ttl = _CATALOG_COUNT_TTL_S
+    except Exception:  # noqa: BLE001
+        logger.warning("recipe_search catalog count unavailable", exc_info=True)
+        total, ttl = None, _CATALOG_COUNT_FAILED_TTL_S
+    with _catalog_count_lock:
+        _catalog_count_cache = (time.monotonic() + ttl, total)
+    return total
+
+
+async def _settled(future: "asyncio.Future[Any] | None", wait: float) -> Any:
+    """A background lookup's value if it is ready within ``wait`` seconds, else None."""
+    if future is None:
+        return None
+    if not future.done():
+        await asyncio.wait({future}, timeout=wait)
+    if not future.done() or future.cancelled() or future.exception() is not None:
+        return None
+    return future.result()
+
+
 @router.post(
     "/search",
     response_model=None,
@@ -2151,35 +2370,77 @@ async def recipe_search(
 ) -> dict[str, Any]:
     """Interpret a recipe question and retrieve matching recipes."""
 
-    caller = as_caller(caller)
-    if payload.include_disabled:
-        require_privileged(caller, "Withdrawn recipes are visible to the console only.")
-    question = str(payload.question or "").strip()
+    prepared = await _prepare_recipe_search(payload, caller)
+    return (await _run_recipe_search(payload, prepared)).body
+
+
+async def _run_recipe_search(
+    payload: RecipeSearchRequest,
+    prepared: _PreparedSearch,
+    step: StepSink | None = None,
+) -> _SearchOutcome:
+    """The search itself, after ``_prepare_recipe_search`` let it through.
+
+    ``step`` hears each stage start and end (the stream turns them into
+    events). It never changes what the search does or returns: ``/search``
+    passes none and its body is the same either way.
+    """
+    emit = _safe_step(step)
+    # The first thing the stream sends, before anything is awaited: the
+    # gateway waits for a first chunk before it answers the browser at all.
+    emit("understand", "running")
     exclude_allergens = payload.exclude_allergens if isinstance(payload.exclude_allergens, list) else []
     # Page size for the random-landing and fallback paths (the request model
     # carries no limit field; the primary pipeline uses its own default).
     limit = 10
 
-    # Only an unconfigured request may bypass deterministic constraint handling.
-    if not question and not payload.model_dump(exclude_defaults=True, exclude={"question"}):
+    if prepared.landing:
+        emit("understand", "skipped")
         random_results: list[dict[str, Any]] = []
         try:
             random_results = await run_in_threadpool(_random_myplate_from_elastic, limit=limit)
         except Exception:  # noqa: BLE001
             random_results = []
 
-        return {"results": random_results or []}
+        return _SearchOutcome(body={"results": random_results or []})
 
+    # The active-recipe count for the search step, looked up while the model
+    # reads the question. Only a stream asks; /search makes no extra call.
+    catalog_future = (
+        asyncio.ensure_future(run_in_threadpool(_catalog_count)) if step is not None else None
+    )
+    try:
+        return await _run_recipe_query(payload, prepared, exclude_allergens, emit, catalog_future)
+    finally:
+        if catalog_future is not None and not catalog_future.done():
+            catalog_future.cancel()
+
+
+async def _run_recipe_query(
+    payload: RecipeSearchRequest,
+    prepared: _PreparedSearch,
+    exclude_allergens: list[str],
+    emit: StepSink,
+    catalog_future: "asyncio.Future[Any] | None",
+) -> _SearchOutcome:
+    caller = prepared.caller
+    question = prepared.question
     constraints: dict[str, Any] = {}
     extract_seconds = 0.0
-    if question:
-        # One extractor call per question: counted against the model budget.
-        charge_model_calls(caller, 1, feature="recipe_search")
+    cached = False
+    if question and prepared.reading is not None:
+        # Read before (another page, a repeat search, another pod): no model
+        # call, and _prepare_recipe_search charged nothing.
+        constraints = prepared.reading
+        cached = True
+    elif question:
         extractor = await run_in_threadpool(get_recipe_constraint_extractor)
         extract_started = time.perf_counter()
         try:
             constraints = (
-                await run_in_threadpool(extractor.run_extract_constraints, question)
+                await run_in_threadpool(
+                    _extract_and_remember, extractor, question, prepared.cache_key
+                )
             )["query_constraints"]
         except Exception as exc:  # noqa: BLE001
             raise map_dependency_error("recipe constraint extraction", exc) from exc
@@ -2424,6 +2685,27 @@ async def recipe_search(
             question[:80],
         )
 
+    # The model's reading is complete here: the steps above are deterministic
+    # and take milliseconds, and only now is it known whether the question
+    # fell back to a plain title search. Nothing below runs for /search.
+    if emit is not _no_step:
+        if question:
+            emit(
+                "understand",
+                "done",
+                understood=_understood(constraints, question_signals, title_query, lexical_fallback),
+                elapsed_ms=round(extract_seconds * 1000),
+                cached=cached,
+            )
+        else:
+            emit("understand", "skipped")
+        needs = _needs(payload, exclude_allergens)
+        if needs["allergens"] or needs["diets"] or needs["excluded_ingredients"]:
+            emit("needs", "done", needs=needs)
+        else:
+            emit("needs", "skipped")
+        emit("search", "running", catalog=await _settled(catalog_future, 0.25))
+
     es_started = time.perf_counter()
     relaxed = False
     # The count *before* the retries below. Without it the returned total hides
@@ -2436,18 +2718,32 @@ async def recipe_search(
             search_recipes_es, RecipeSearchConstraints(**base_constraints)
         )
         first_pass_count = len(es_out["results"])
+        emit(
+            "search",
+            "done",
+            count=es_out.get("total", 0),
+            elapsed_ms=round((time.perf_counter() - es_started) * 1000),
+        )
         if (
             not es_out["results"]
             and not title_query
             and base_constraints["title_keywords"]
         ):
             relaxed = True
+            pass_started = time.perf_counter()
+            emit("broaden", "running")
             es_out = await run_in_threadpool(
                 search_recipes_es,
                 RecipeSearchConstraints(
                     **base_constraints,
                     title_match_any=True,
                 ),
+            )
+            emit(
+                "broaden",
+                "done",
+                count=es_out.get("total", 0),
+                elapsed_ms=round((time.perf_counter() - pass_started) * 1000),
             )
         elif not es_out["results"] and title_query:
             # Demote the title requirement to a ranking signal.
@@ -2474,8 +2770,16 @@ async def recipe_search(
             # word first gives a set that is still about the question.
             loosened = dict(base_constraints)
             loosened["title_match_any"] = True
+            pass_started = time.perf_counter()
+            emit("broaden", "running")
             es_out = await run_in_threadpool(
                 search_recipes_es, RecipeSearchConstraints(**loosened)
+            )
+            emit(
+                "broaden",
+                "done",
+                count=es_out.get("total", 0),
+                elapsed_ms=round((time.perf_counter() - pass_started) * 1000),
             )
             # Last resort: give up on the title and keep whatever else
             # filters. Only worth doing when something else does — otherwise
@@ -2487,8 +2791,16 @@ async def recipe_search(
                 demoted = dict(base_constraints)
                 demoted["title_query"] = None
                 demoted["rank_query"] = question
+                pass_started = time.perf_counter()
+                emit("broaden", "running")
                 es_out = await run_in_threadpool(
                     search_recipes_es, RecipeSearchConstraints(**demoted)
+                )
+                emit(
+                    "broaden",
+                    "done",
+                    count=es_out.get("total", 0),
+                    elapsed_ms=round((time.perf_counter() - pass_started) * 1000),
                 )
     except ResultWindowExceededError as exc:
         # Deep paging past Elasticsearch's result window. A 400 telling the
@@ -2503,10 +2815,11 @@ async def recipe_search(
         _report_failed_search(question, base_constraints, es_started, caller, exc)
         raise map_dependency_error("Elasticsearch", exc) from exc
     logger.info(
-        "recipe_search question=%r extract=%.2fs es=%.2fs results=%d "
+        "recipe_search question=%r extract=%.2fs cached=%s es=%.2fs results=%d "
         "personalized=%s relaxed=%s constraints=%s",
         question[:80],
         extract_seconds,
+        cached,
         time.perf_counter() - es_started,
         len(es_out["results"]),
         bool(payload.diet_tags or payload.preferred_ingredients or exclude_allergens),
@@ -2532,11 +2845,198 @@ async def recipe_search(
         latency_ms=(extract_seconds + (time.perf_counter() - es_started)) * 1000.0,
         caller=caller,
     )
-    return {
-        "results": [_es_card(card) for card in es_out["results"]],
-        "total": es_out.get("total", 0),
-        "facets": es_out.get("facets", {}),
+    return _SearchOutcome(
+        body={
+            "results": [_es_card(card) for card in es_out["results"]],
+            "total": es_out.get("total", 0),
+            "facets": es_out.get("facets", {}),
+        },
+        relaxed=relaxed,
+        lexical_fallback=lexical_fallback,
+    )
+
+
+# --------------------------------------------------------------------------
+# Streamed search: the same search, its stages pushed as Server-Sent Events.
+#
+# Contract (shared with the gateway and the UI; change all three together):
+#   POST /api/v1/recipes/search/stream, body = RecipeSearchRequest.
+#   Refusals (401/403/422/429) are ordinary HTTP errors, decided before the
+#   stream opens. Then 200 text/event-stream with frames
+#     event: step     {id, kind, status: running|done|skipped, label_key, ...}
+#     event: results  the /search body + relaxed + lexical_fallback
+#     event: done     {elapsed_ms}
+#     event: error    {code, message, retryable, status}   (instead of done)
+#   every data carrying seq (1, 2, 3 ...) and search_id; ": keep-alive"
+#   comments every 10 s of quiet; one overall deadline (45 s).
+# --------------------------------------------------------------------------
+
+#: Step label keys live in the UI (``recipeWrangler.searchSteps.<id>.<status>``,
+#: all four locales); the server sends keys and numbers, never wording.
+_STEP_LABEL_PREFIX = "recipeWrangler.searchSteps"
+
+#: Generic wording only; the UI shows its own localized text by ``code``.
+_STREAM_ERROR_MESSAGES = {
+    "extractor_unavailable": "We could not read your question right now. Please try again.",
+    "search_unavailable": "Recipe search is unavailable right now. Please try again.",
+    "timeout": "The search took too long. Please try again.",
+    "internal": "Something went wrong with this search. Please try again.",
+}
+
+
+def _stream_setting(name: str, default: float, minimum: float) -> float:
+    try:
+        return max(minimum, float(os.getenv(name, "") or default))
+    except ValueError:
+        return default
+
+
+def _stream_deadline_seconds() -> float:
+    return _stream_setting("RW_SEARCH_STREAM_DEADLINE_S", 45.0, 1.0)
+
+
+def _stream_heartbeat_seconds() -> float:
+    return _stream_setting("RW_SEARCH_STREAM_HEARTBEAT_S", 10.0, 0.05)
+
+
+def _step_event(step_id: str, status: str, **fields: Any) -> StreamEvent:
+    data: dict[str, Any] = {
+        "id": step_id,
+        "kind": step_id,
+        "status": status,
+        "label_key": f"{_STEP_LABEL_PREFIX}.{step_id}.{status}",
     }
+    # An unknown number (a catalog count that failed) is left out, not null.
+    data.update({key: value for key, value in fields.items() if value is not None})
+    return StreamEvent("step", data)
+
+
+def _stream_error_event(code: str, status: int, retryable: bool, message: str | None = None) -> StreamEvent:
+    return StreamEvent(
+        "error",
+        {
+            "code": code,
+            "message": message or _STREAM_ERROR_MESSAGES.get(code, _STREAM_ERROR_MESSAGES["internal"]),
+            "retryable": retryable,
+            "status": status,
+        },
+    )
+
+
+def _stream_error(exc: BaseException) -> StreamEvent:
+    """The ``error`` event for a search that raised after the stream opened.
+
+    The same exceptions ``/search`` turns into HTTP errors, mapped to a stable
+    ``code``; the wording stays generic except for the result-window refusal,
+    which keeps today's 400 text (it tells the client what to change).
+    """
+    if isinstance(exc, APIException):
+        dependency = str((exc.extra or {}).get("dependency") or "")
+        if isinstance(exc, InvalidError) and isinstance(exc.__cause__, ResultWindowExceededError):
+            code, message = "result_window", str(exc.detail)
+        elif dependency.startswith("recipe constraint"):
+            code, message = "extractor_unavailable", None
+        elif dependency == "Elasticsearch":
+            code, message = "search_unavailable", None
+        else:
+            code, message = "internal", None
+        logger.warning(
+            "recipe_search stream failed: %s %s (%s)", exc.status_code, code, exc.detail
+        )
+        return _stream_error_event(code, exc.status_code, exc.retryable, message)
+    logger.error(
+        "recipe_search stream failed: %s",
+        exc.__class__.__name__,
+        exc_info=(type(exc), exc, exc.__traceback__),
+    )
+    return _stream_error_event("internal", 500, True)
+
+
+def _report_abandoned_search(prepared: _PreparedSearch, started: float, reason: str) -> None:
+    """Record a streamed search that never finished (client gone, or the deadline).
+
+    Without it a dropped search leaves no trace at all: the success report is
+    the last thing a search does, and a cancelled one never gets there.
+    """
+    try:
+        report_search(
+            surface="recipes",
+            raw_query=prepared.question,
+            filters={"error": reason},
+            first_pass=None,
+            final=None,
+            started=started,
+            caller=prepared.caller,
+        )
+    except Exception:  # pragma: no cover - never mask the cancellation
+        pass
+
+
+@router.post(
+    "/search/stream",
+    response_model=None,
+    tags=["recipes"],
+    summary="Search recipes, streaming each stage as Server-Sent Events",
+    responses={
+        200: {
+            "description": "step… → results → done (or error), as text/event-stream.",
+            "content": {"text/event-stream": {}},
+        }
+    },
+)
+async def recipe_search_stream(
+    payload: RecipeSearchRequest,
+    caller: Caller = Depends(get_caller),
+) -> StreamingResponse:
+    """``/search`` with its stages pushed as they happen.
+
+    The same request body, checks and budget as ``/search``; the ``results``
+    event carries exactly the body ``/search`` would have returned.
+    """
+    prepared = await _prepare_recipe_search(payload, caller)
+    started = time.perf_counter()
+    search_id = obs_context.get_request_id() or uuid4().hex
+    ended_by: dict[str, str] = {}
+
+    async def run(push: Emit) -> None:
+        def step(step_id: str, status: str, **fields: Any) -> None:
+            push(_step_event(step_id, status, **fields))
+
+        try:
+            outcome = await _run_recipe_search(payload, prepared, step)
+        except asyncio.CancelledError:
+            _report_abandoned_search(prepared, started, ended_by.get("reason", "abandoned"))
+            raise
+        push(
+            StreamEvent(
+                "results",
+                {
+                    **outcome.body,
+                    "relaxed": outcome.relaxed,
+                    "lexical_fallback": outcome.lexical_fallback,
+                },
+            )
+        )
+        push(StreamEvent("done", {"elapsed_ms": round((time.perf_counter() - started) * 1000)}))
+
+    def on_timeout() -> StreamEvent:
+        ended_by["reason"] = "timeout"
+        return _stream_error_event("timeout", 504, True)
+
+    return StreamingResponse(
+        sse_frames(
+            run,
+            heartbeat_seconds=_stream_heartbeat_seconds(),
+            deadline_seconds=_stream_deadline_seconds(),
+            on_error=_stream_error,
+            on_timeout=on_timeout,
+            on_incomplete=lambda: _stream_error_event("internal", 500, True),
+            stamp={"search_id": search_id},
+            name="recipe_search.stream",
+        ),
+        media_type="text/event-stream",
+        headers=dict(SSE_HEADERS),
+    )
 
 
 @router.post(

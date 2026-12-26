@@ -179,12 +179,16 @@ class TestIngredientClauseShape:
 
     def test_flat_index_uses_analysed_text(self):
         clause = _ingredient_clause("chicken", nested=False)
-        assert clause == {"match_phrase": {"ingredients": "chicken"}}
+        assert clause == {"bool": {"should": [
+            {"match_phrase": {"ingredients": "chicken"}},
+            {"match_phrase": {"ingredients": "chickens"}},
+        ], "minimum_should_match": 1}}
 
     def test_nested_index_uses_nested_query_on_name(self):
         clause = _ingredient_clause("chicken", nested=True)
         assert clause["nested"]["path"] == "ingredients"
-        assert "ingredients.name" in clause["nested"]["query"]["match_phrase"]
+        phrases = clause["nested"]["query"]["bool"]["should"]
+        assert all("ingredients.name" in p["match_phrase"] for p in phrases)
 
     def test_never_uses_ingredient_names_term(self):
         """`ingredient_names` holds whole names, so a term query for 'chicken'

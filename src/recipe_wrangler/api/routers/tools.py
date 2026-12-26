@@ -52,6 +52,10 @@ from recipe_wrangler.catalog import variety
 from recipe_wrangler.catalog import vocabularies as V
 from recipe_wrangler.catalog.entities import recipe_entity
 from recipe_wrangler.utils.es_recipe_evidence import recipe_allergen_fields, recipe_consumer_fields
+from recipe_wrangler.utils.ingredient_variants import (
+    ingredient_name_variants,
+    ingredient_phrase_query,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -289,9 +293,12 @@ def _filters(
         # mushrooms" reached a member who excluded "mushrooms": its ingredient
         # row says "swiss brown mushroom", singular, a different token to an
         # index that does not stem. The title check catches recipes that
-        # announce the ingredient without itemising it.
+        # announce the ingredient without itemising it. The forms come from
+        # the same generator as the question search, which never reduces
+        # "peppers" to "pepper" (black pepper is in most savoury recipes) or
+        # "olives" to "olive" (olive oil).
         clauses: list[dict[str, Any]] = []
-        for variant in D.token_variants(ingredient):
+        for variant in ingredient_name_variants(ingredient):
             clauses.append(
                 {
                     "nested": {
@@ -338,11 +345,12 @@ def _filters(
     # alone admits eggs into a vegan plan, at scale.
     filters.extend(D.exclusion_filters(payload.diet))
     for ingredient in payload.include_ingredients:
+        # Either number: "lentil" alone matched 5 recipes, "lentils" 271.
         filters.append(
             {
                 "nested": {
                     "path": "ingredients",
-                    "query": {"match_phrase": {"ingredients.name": ingredient}},
+                    "query": ingredient_phrase_query("ingredients.name", ingredient),
                 }
             }
         )

@@ -38,6 +38,7 @@ from recipe_wrangler.utils.food_ontology import (
     ALLERGEN_NAME_TERMS,
     allergen_name_terms,
 )
+from recipe_wrangler.utils.ingredient_variants import ingredient_phrase_query
 
 logger = logging.getLogger(__name__)
 
@@ -242,6 +243,8 @@ def _hard_filters(request: Any, course_types: list[str]) -> list[dict[str, Any]]
     for ingredient in (getattr(constraints, "exclude_ingredients", []) or []):
         text = str(ingredient or "").strip().lower()
         if text:
+            # Both number forms: the index does not stem, and a member who
+            # dislikes "mushrooms" also means the "mushroom" in a recipe.
             filters.append(
                 {
                     "bool": {
@@ -249,9 +252,9 @@ def _hard_filters(request: Any, course_types: list[str]) -> list[dict[str, Any]]
                             {
                                 "nested": {
                                     "path": "ingredients",
-                                    "query": {
-                                        "match_phrase": {"ingredients.name": text}
-                                    },
+                                    "query": ingredient_phrase_query(
+                                        "ingredients.name", text
+                                    ),
                                 }
                             }
                         ]
@@ -329,7 +332,7 @@ def _include_ingredient_clauses(request: Any) -> list[dict[str, Any]]:
                 {
                     "nested": {
                         "path": "ingredients",
-                        "query": {"match_phrase": {"ingredients.name": text}},
+                        "query": ingredient_phrase_query("ingredients.name", text),
                         "score_mode": "max",
                     }
                 }

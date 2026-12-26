@@ -23,6 +23,7 @@ from recipe_wrangler.catalog.sources import canonical_course_type
 from recipe_wrangler.catalog.vocabularies import SOURCE_CUISINE_PRIOR
 from recipe_wrangler.utils.food_ontology import expand_allergen_exclusions
 from recipe_wrangler.utils.http_pool import get_http_session, post_query_with_retry
+from recipe_wrangler.utils.ingredient_variants import ingredient_phrase_query
 from recipe_wrangler.utils.recipe_status import es_not_disabled_clause
 from recipe_wrangler.utils.es_recipe_evidence import recipe_allergen_fields, known_allergen_exclusions, recipe_consumer_fields
 
@@ -389,7 +390,7 @@ def _ingredients_is_nested(index: str) -> bool:
         return nested
 
 
-def _ingredient_clause(name: str, *, nested: bool) -> dict[str, Any]:
+def _ingredient_clause(name: str, *, nested: bool, boost: float | None = None) -> dict[str, Any]:
     """Match one ingredient, in whichever shape the target index uses.
 
     ``recipes_v2`` stores ``ingredients`` as flat analysed text. The catalog
@@ -403,15 +404,35 @@ def _ingredient_clause(name: str, *, nested: bool) -> dict[str, Any]:
     exclusion, so under-matching is a safety failure, not a relevance one.
     The analysed nested field is what matches the same 1,705 recipes the flat
     text field did.
+
+    Both number forms. ``default_text`` does not stem, so a phrase for
+    "lentil" matched 5 recipes on prod where "lentils" matched 271, and an
+    exclusion of "mushroom" let the 568 recipes listing "mushrooms" through.
+    The name is matched as written or as its singular/plural
+    (``utils.ingredient_variants``): one ``should`` of phrases, any of which
+    is enough. A name with a single form keeps the single phrase.
+
+    ``boost`` is for ranking clauses (preferred ingredients); filters and
+    exclusions leave it unset.
     """
     if nested:
-        return {
+        clause: dict[str, Any] = {
             "nested": {
                 "path": "ingredients",
-                "query": {"match_phrase": {"ingredients.name": name}},
+                "query": ingredient_phrase_query("ingredients.name", name),
             }
         }
-    return {"match_phrase": {"ingredients": name}}
+        if boost is not None:
+            clause["nested"].update(score_mode="max", boost=boost)
+        return clause
+    query = ingredient_phrase_query("ingredients", name)
+    if boost is not None:
+        if "bool" in query:
+            query["bool"]["boost"] = boost
+        else:
+            phrase = query["match_phrase"]["ingredients"]
+            query = {"match_phrase": {"ingredients": {"query": phrase, "boost": boost}}}
+    return query
 
 
 # Words that carry no dish information but appear in recipe titles, so an
@@ -645,9 +666,15 @@ def build_es_query(c: RecipeSearchConstraints) -> dict[str, Any]:
     # Preference boosts — pure scoring, never filtering: a recipe matching a
     # preferred ingredient or diet tag ranks higher, one matching none still
     # qualifies.
+    #
+    # Same clause as the filters, so the same index shape and both number
+    # forms. It used to be a flat `match_phrase` on `ingredients`, which the
+    # nested catalog index has no leaf for: every preferred ingredient scored
+    # nothing, and with nothing to score this branch's sort fell through to
+    # the title.
     should: list[dict] = []
     for ing in _norm(c.boost_ingredients):
-        should.append({"match_phrase": {"ingredients": {"query": ing, "boost": 2.0}}})
+        should.append(_ingredient_clause(ing, nested=ing_nested, boost=2.0))
     for tag in _norm_tags(c.boost_tags):
         should.append({"term": {"tags": {"value": tag, "boost": 1.5}}})
 

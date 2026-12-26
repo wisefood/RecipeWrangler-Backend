@@ -25,6 +25,11 @@ Environment:
   each finished once, 503 + `Retry-After` before; the body lists each one
 - `GET /api/v1/recipes/{recipe_id}` — fetch recipe metadata by recipe_id
 - `POST /api/v1/recipes/search` — intent-aware Elasticsearch recipe search
+- `POST /api/v1/recipes/search/stream` — the same search as Server-Sent
+  Events: `step` events (`understand` → `needs` → `search` → `broaden`), then
+  `results` (the `/search` body + `relaxed`, `lexical_fallback`) and `done`,
+  or one `error {code, message, retryable, status}`; every frame carries `seq`
+  and `search_id`. 401/403/422/429 are refused before the stream opens.
 - `POST /api/v1/recipes/param_search` — deterministic source, annotation,
   convenience, nutrition-claim and selected-region Nutri-Score filters
 - `POST /api/v1/recipes/profile` — run the parsing + profiling chain on raw recipe text (may be GPU-heavy)
@@ -118,6 +123,9 @@ Anonymous callers get 401 on these, others 403.
 | `RW_REJECT_UNKNOWN_ALLERGENS` | off | adaptation/simulate allergens outside the 15 identifiers: dropped, or 422 when on |
 | `RW_MODEL_CALLS_PER_MINUTE_PER_CALLER` / `_ANONYMOUS` / `RW_MODEL_CALLS_PER_MINUTE` / `RW_MODEL_CALLS_PER_DAY` | 30 / 120 / 240 / 20000 | model-call caps (0 = off), then 429 |
 | `RW_LLM_TIMEOUT_S` / `RW_LLM_MAX_RETRIES` | 30 / 1 | parser, search extractor, weight and annotation model clients |
+| `RW_SEARCH_STREAM_DEADLINE_S` / `RW_SEARCH_STREAM_HEARTBEAT_S` | 45 / 10 | one `/search/stream` from start to end (then `error: timeout`), and the keep-alive comment while it is quiet |
+| `NLQ_CACHE_ENABLED` / `NLQ_CACHE_TTL_S` | on / 604800 | the search's cached reading of a question (Redis db 7, `nlq:v2:*`, needs `RECIPE_CACHE_ENABLED`); a hit makes no model call and charges no model budget |
+| `NLQ_CACHE_L1_SIZE` / `NLQ_CACHE_L1_TTL_S` | 1024 / 3600 | the same cache inside each pod |
 | `ADAPT_JUDGE_TIMEOUT` | 30 | the `use_llm` adaptation judge |
 | `NUTRITION_STATEMENT_TIMEOUT_MS` | 60000 | Postgres statement timeout per connection (0 = off) |
 | `NUTRITION_POOL_SIZE` / `NUTRITION_MAX_OVERFLOW` / `NUTRITION_POOL_TIMEOUT_S` | 10 / 20 / 10 | Postgres pool |

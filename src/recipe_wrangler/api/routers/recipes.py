@@ -2389,8 +2389,6 @@ async def _run_recipe_search(
     # The first thing the stream sends, before anything is awaited: the
     # gateway waits for a first chunk before it answers the browser at all.
     emit("understand", "running")
-    caller = prepared.caller
-    question = prepared.question
     exclude_allergens = payload.exclude_allergens if isinstance(payload.exclude_allergens, list) else []
     # Page size for the random-landing and fallback paths (the request model
     # carries no limit field; the primary pipeline uses its own default).

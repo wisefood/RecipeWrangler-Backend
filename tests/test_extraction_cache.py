@@ -205,6 +205,28 @@ def test_the_ttl_can_be_configured(redis, monkeypatch):
     assert redis.ttls["k"] == 3600
 
 
+def test_a_slow_redis_is_skipped_for_a_while(redis, monkeypatch):
+    clock = [1000.0]
+    monkeypatch.setattr(XC.time, "monotonic", lambda: clock[0])
+    calls = []
+
+    def slow_get(key):
+        calls.append(key)
+        clock[0] += 1.0  # the client's 1 s timeout
+        return None
+
+    monkeypatch.setattr(recipe_cache, "raw_cache_get", slow_get)
+    cache = XC.ExtractionCache(max_entries=10, l1_ttl_s=600)
+    assert cache.get("a") is None
+    assert cache.get("b") is None and cache.get("c") is None
+    assert calls == ["a"]  # one slow call, then L2 is paused
+    cache.put("d", {"v": 1})
+    assert "d" not in redis.data and cache.get_local("d") == {"v": 1}
+    clock[0] += XC.L2_PAUSE_S
+    cache.get("e")
+    assert calls == ["a", "e"]  # tried again after the pause
+
+
 def test_a_hit_is_a_fresh_copy():
     cache = XC.ExtractionCache(max_entries=10, l1_ttl_s=60)
     cache.put("k", {"diet": ["vegan"]})

@@ -57,6 +57,13 @@ DEFAULT_TTL_S = 7 * 24 * 3600
 DEFAULT_L1_SIZE = 1024
 DEFAULT_L1_TTL_S = 3600
 
+#: An L2 call slower than this means Redis is in trouble (a healthy one
+#: answers in about a millisecond; the client gives up after 1 s). L2 is then
+#: skipped for ``L2_PAUSE_S``, so an outage costs one slow call per pause, not
+#: a second on every search.
+L2_SLOW_S = 0.5
+L2_PAUSE_S = 30.0
+
 
 def _env_int(name: str, default: int, minimum: int) -> int:
     try:
@@ -123,6 +130,7 @@ class ExtractionCache:
         self._l1_ttl_s = l1_ttl_s
         self._entries: "OrderedDict[str, tuple[float, str]]" = OrderedDict()
         self._lock = threading.Lock()
+        self._l2_paused_until = 0.0
         self.hits = 0
         self.misses = 0
         self.stores = 0
@@ -171,6 +179,26 @@ class ExtractionCache:
             return None
         return value if isinstance(value, dict) else None
 
+    # -- L2 ------------------------------------------------------------------
+    def _l2_available(self) -> bool:
+        return time.monotonic() >= self._l2_paused_until
+
+    def _l2_call(self, call, *args):
+        """Run one Redis helper call; a slow one pauses L2 for a while."""
+        if not self._l2_available():
+            return None
+        started = time.monotonic()
+        try:
+            return call(*args)
+        finally:
+            took = time.monotonic() - started
+            if took > L2_SLOW_S:
+                self._l2_paused_until = time.monotonic() + L2_PAUSE_S
+                logger.warning(
+                    "nlq_cache Redis took %.1fs; using only the in-process cache for %.0fs",
+                    took, L2_PAUSE_S,
+                )
+
     def _count(self, outcome: str, tier: str) -> None:
         with self._lock:
             if outcome == "hit":
@@ -194,10 +222,11 @@ class ExtractionCache:
         """An L2 hit (copied into L1), or None. Blocking: run it in a thread."""
         if not enabled():
             return None
-        payload = recipe_cache.raw_cache_get(key)
+        payload = self._l2_call(recipe_cache.raw_cache_get, key)
         value = self._decode(payload)
         if value is None:
-            self._count("miss", "l2" if recipe_cache._is_enabled() else "l1")
+            remote = recipe_cache._is_enabled() and self._l2_available()
+            self._count("miss", "l2" if remote else "l1")
             return None
         self._local_put(key, payload)  # type: ignore[arg-type]
         self._count("hit", "l2")
@@ -217,7 +246,7 @@ class ExtractionCache:
             logger.warning("nlq_cache reading not serialisable; not stored")
             return
         self._local_put(key, payload)
-        recipe_cache.raw_cache_setex(key, ttl_seconds(), payload)
+        self._l2_call(recipe_cache.raw_cache_setex, key, ttl_seconds(), payload)
         with self._lock:
             self.stores += 1
 
@@ -226,6 +255,7 @@ class ExtractionCache:
         with self._lock:
             self._entries.clear()
             self.hits = self.misses = self.stores = 0
+            self._l2_paused_until = 0.0
 
     def __len__(self) -> int:
         with self._lock:

@@ -69,6 +69,10 @@ from recipe_wrangler.tools.extraction_cache import (
     enabled as extraction_cache_enabled,
     remember_reading,
 )
+from recipe_wrangler.tools.food_group_reconciliation import (
+    contradicted_food_groups,
+    reconcile_reading,
+)
 from recipe_wrangler.tools.recipe_search_constraints import (
     resolve_ingredient_allergen_conflicts,
 )
@@ -2446,6 +2450,20 @@ async def _run_recipe_query(
             raise map_dependency_error("recipe constraint extraction", exc) from exc
         extract_seconds = time.perf_counter() - extract_started
 
+    # A food group the same question rules out cannot be required: "lentil
+    # soup without dairy" was read as diet=[dairy_free] AND food_groups=[dairy]
+    # and found nothing. Applied to fresh and cached readings alike, so a wrong
+    # reading already in the cache is corrected when it is used; the cached
+    # value itself stays the model's.
+    if question:
+        constraints, reconciled = reconcile_reading(question, constraints)
+        if reconciled:
+            logger.info(
+                "recipe_search reconciled the reading of %r: %s",
+                question[:80],
+                json.dumps(reconciled.as_log()),
+            )
+
     search_intent = constraints.get("search_intent") or "constraints"
     title_only = search_intent == "title"
     title_query = (
@@ -2596,7 +2614,13 @@ async def _run_recipe_query(
 
     moods = [t for t in _question_tokens if t in _mood_vocab]
     cuisines = [t for t in _question_tokens if t in _cuisine_vocab]
-    food_groups = [t for t in _question_tokens if t in _food_group_vocab]
+    # Not a group the question rules out: "without dairy" names dairy too, and
+    # recovering it here would require the very group the reconciliation
+    # above removed.
+    _ruled_out = contradicted_food_groups(question, constraints) if question else {}
+    food_groups = [
+        t for t in _question_tokens if t in _food_group_vocab and t not in _ruled_out
+    ]
     if moods and not base_constraints["moods"]:
         base_constraints["moods"] = list(dict.fromkeys(moods))
         logger.info("recipe_search recovered moods %s", base_constraints["moods"])

@@ -93,6 +93,10 @@ Rules:
 - Only use food_groups when the user names that category; do not infer a food
   group from a specific ingredient (for example, chicken is an ingredient, not
   a request for the meat or poultry food-group facet).
+- food_groups are groups the recipe must contain. Never put a group the user
+  wants to avoid there ("without dairy", "dairy-free", "no meat"); express it
+  through diet, allergens or excluded_ingredients instead. For example,
+  "lentil soup without dairy" means diet=["dairy_free"] and food_groups=[].
 - Put quick/simple preparation requests into convenience. Treat "quick" as
   convenience, not as a mood or title keyword.
 - Put nutritional properties such as high-protein into nutrition_claims and
@@ -130,6 +134,10 @@ Use singular canonical ingredient names whenever grammatically valid. The
 allergens array contains only items the user explicitly asks to avoid. Do not
 infer an allergen exclusion from a positive ingredient request, and never put
 the same canonical food in preferred_ingredients and allergens.
+
+food_groups lists groups the recipe must contain. A group the user wants to
+avoid never goes there: "lentil soup without dairy" means diet=["dairy_free"]
+and food_groups=[].
 
 Return exactly one JSON object with these keys:
 - search_intent: "title"|"constraints"|"title_with_constraints"
@@ -223,7 +231,11 @@ class ExtractConstraintsOutput(BaseModel):
     )
     food_groups: list[str] = Field(
         default_factory=list,
-        description=f"Ingredient categories. Allowed values: {_allowed_values('food_groups')}.",
+        description=(
+            "Ingredient categories the recipe must contain; never a category "
+            "the user wants to avoid. Allowed values: "
+            f"{_allowed_values('food_groups')}."
+        ),
     )
     convenience: list[str] = Field(
         default_factory=list,

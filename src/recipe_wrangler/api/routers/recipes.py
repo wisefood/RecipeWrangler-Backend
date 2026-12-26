@@ -63,6 +63,12 @@ from recipe_wrangler.tools.es_recipe_search import (
     normalize_recipe_title,
     search_recipes_es,
 )
+from recipe_wrangler.tools.extraction_cache import (
+    EXTRACTION_CACHE,
+    cache_key as extraction_cache_key,
+    enabled as extraction_cache_enabled,
+    remember_reading,
+)
 from recipe_wrangler.tools.recipe_search_constraints import (
     resolve_ingredient_allergen_conflicts,
 )
@@ -2152,6 +2158,11 @@ class _PreparedSearch:
     question: str
     #: An unconfigured request (no question, no filters): the random landing list.
     landing: bool
+    #: The model's earlier reading of this question, from the extraction
+    #: cache: when set, the search makes no model call and was not charged.
+    reading: dict[str, Any] | None = None
+    #: Where a fresh reading of this question is cached (None: cache off).
+    cache_key: str | None = None
 
 
 @dataclass
@@ -2186,12 +2197,48 @@ def _safe_step(step: StepSink | None) -> StepSink:
     return emit
 
 
+def _reading_cache_key(question: str) -> str | None:
+    """The extraction-cache key for this question under the configured model."""
+    if not extraction_cache_enabled():
+        return None
+    try:
+        settings = get_settings()
+        return extraction_cache_key(
+            question,
+            source=settings.search_llm_source,
+            model=settings.search_main_model,
+            temperature=settings.search_temperature,
+        )
+    except Exception:  # noqa: BLE001 - the cache must never stop a search
+        logger.warning("nlq_cache key unavailable; searching without the cache", exc_info=True)
+        return None
+
+
+def _extract_and_remember(extractor: Any, question: str, key: str | None) -> dict[str, Any]:
+    """Read the question with the model, and cache the reading if a model gave it.
+
+    Runs in the worker thread, so a reading the model finishes after the
+    stream was cancelled (deadline, client gone) is still kept: it was paid
+    for, and the retry that usually follows gets it at once.
+    """
+    result = extractor.run_extract_constraints(question)
+    try:
+        remember_reading(key, result)
+    except Exception:  # noqa: BLE001 - never fail a search over the cache
+        logger.warning("nlq_cache store failed", exc_info=True)
+    return result
+
+
 async def _prepare_recipe_search(payload: RecipeSearchRequest, caller: object) -> _PreparedSearch:
     """Everything that may refuse a search, done before any of it runs.
 
     Access (``include_disabled`` needs a console role) and the model budget.
     The stream runs this before its response starts, so a refusal is still an
     ordinary 401/403/429 and not an event after a 200.
+
+    The budget is charged only when the model will really be called: a
+    question whose reading is already cached (a later page, a repeat search)
+    costs no model call and no budget.
     """
     caller = as_caller(caller)
     if payload.include_disabled:
@@ -2199,10 +2246,20 @@ async def _prepare_recipe_search(payload: RecipeSearchRequest, caller: object) -
     question = str(payload.question or "").strip()
     # Only an unconfigured request may bypass deterministic constraint handling.
     landing = not question and not payload.model_dump(exclude_defaults=True, exclude={"question"})
+    reading: dict[str, Any] | None = None
+    key: str | None = None
     if question:
-        # One extractor call per question: counted against the model budget.
-        charge_model_calls(caller, 1, feature="recipe_search")
-    return _PreparedSearch(caller=caller, question=question, landing=landing)
+        key = _reading_cache_key(question)
+        if key:
+            reading = EXTRACTION_CACHE.get_local(key)
+            if reading is None:
+                reading = await run_in_threadpool(EXTRACTION_CACHE.get_remote, key)
+        if reading is None:
+            # One extractor call per question: counted against the model budget.
+            charge_model_calls(caller, 1, feature="recipe_search")
+    return _PreparedSearch(
+        caller=caller, question=question, landing=landing, reading=reading, cache_key=key
+    )
 
 
 def _understood(
@@ -2355,9 +2412,7 @@ async def _run_recipe_search(
         asyncio.ensure_future(run_in_threadpool(_catalog_count)) if step is not None else None
     )
     try:
-        return await _run_recipe_query(
-            payload, caller, question, exclude_allergens, emit, catalog_future
-        )
+        return await _run_recipe_query(payload, prepared, exclude_allergens, emit, catalog_future)
     finally:
         if catalog_future is not None and not catalog_future.done():
             catalog_future.cancel()
@@ -2365,20 +2420,29 @@ async def _run_recipe_search(
 
 async def _run_recipe_query(
     payload: RecipeSearchRequest,
-    caller: Caller,
-    question: str,
+    prepared: _PreparedSearch,
     exclude_allergens: list[str],
     emit: StepSink,
     catalog_future: "asyncio.Future[Any] | None",
 ) -> _SearchOutcome:
+    caller = prepared.caller
+    question = prepared.question
     constraints: dict[str, Any] = {}
     extract_seconds = 0.0
-    if question:
+    cached = False
+    if question and prepared.reading is not None:
+        # Read before (another page, a repeat search, another pod): no model
+        # call, and _prepare_recipe_search charged nothing.
+        constraints = prepared.reading
+        cached = True
+    elif question:
         extractor = await run_in_threadpool(get_recipe_constraint_extractor)
         extract_started = time.perf_counter()
         try:
             constraints = (
-                await run_in_threadpool(extractor.run_extract_constraints, question)
+                await run_in_threadpool(
+                    _extract_and_remember, extractor, question, prepared.cache_key
+                )
             )["query_constraints"]
         except Exception as exc:  # noqa: BLE001
             raise map_dependency_error("recipe constraint extraction", exc) from exc
@@ -2633,7 +2697,7 @@ async def _run_recipe_query(
                 "done",
                 understood=_understood(constraints, question_signals, title_query, lexical_fallback),
                 elapsed_ms=round(extract_seconds * 1000),
-                cached=False,
+                cached=cached,
             )
         else:
             emit("understand", "skipped")
@@ -2753,10 +2817,11 @@ async def _run_recipe_query(
         _report_failed_search(question, base_constraints, es_started, caller, exc)
         raise map_dependency_error("Elasticsearch", exc) from exc
     logger.info(
-        "recipe_search question=%r extract=%.2fs es=%.2fs results=%d "
+        "recipe_search question=%r extract=%.2fs cached=%s es=%.2fs results=%d "
         "personalized=%s relaxed=%s constraints=%s",
         question[:80],
         extract_seconds,
+        cached,
         time.perf_counter() - es_started,
         len(es_out["results"]),
         bool(payload.diet_tags or payload.preferred_ingredients or exclude_allergens),

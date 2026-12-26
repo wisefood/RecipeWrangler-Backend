@@ -27,6 +27,7 @@ from recipe_wrangler.api.routers import generic
 from recipe_wrangler.api.routers import recipes as R
 from recipe_wrangler.schemas.models import RecipeSearchRequest
 from recipe_wrangler.tools.es_recipe_search import ResultWindowExceededError
+from recipe_wrangler.tools.extraction_cache import EXTRACTION_CACHE
 
 
 # ------------------------------------------------------------------ helpers --
@@ -121,8 +122,10 @@ def wired(monkeypatch):
     monkeypatch.setattr(R, "_catalog_count", catalog)
     monkeypatch.setattr(R, "_random_myplate_from_elastic", lambda limit=10: [{"recipe_id": "rand"}])
     guards.MODEL_BUDGET.reset()
+    EXTRACTION_CACHE.clear()
     yield wired
     guards.MODEL_BUDGET.reset()
+    EXTRACTION_CACHE.clear()
 
 
 def _app(*, request_context: bool = False) -> FastAPI:

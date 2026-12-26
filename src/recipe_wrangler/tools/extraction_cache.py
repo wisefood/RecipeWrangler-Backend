@@ -24,6 +24,11 @@ the extractor turns into empty constraints plus regex guesses, is never kept.
 A reading that says the question is not about recipes (``unsupported_intent``)
 is a real answer and is kept like any other.
 
+What is stored is the model's reading as the extractor returned it. The
+search reconciles it with the question each time it is used (a food group the
+question rules out is never required, see ``food_group_reconciliation``), so
+a reading cached before a reconciliation rule existed is corrected on read.
+
 The search replaced by this had the same cache (``nlq:constraints:*``) until
 it was removed with the Neo4j backend in f0e9e86 (July 2026).
 """
@@ -48,7 +53,9 @@ logger = logging.getLogger(__name__)
 #: Bump when the code that turns a model reply into ``query_constraints``
 #: changes what a cached reading would become (heuristics, normalisation,
 #: clamping). Prompt, schema and vocabulary changes need no bump: they are in
-#: the fingerprint.
+#: the fingerprint. Neither does ``tools.food_group_reconciliation``: the
+#: search applies it to every reading it uses, cached or fresh, and it is never
+#: part of the stored value.
 EXTRACTOR_VERSION = 1
 
 KEY_PREFIX = "nlq:v2:"
